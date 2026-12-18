@@ -1,10 +1,8 @@
 # TODO
 
-**Status: ACTIVE (2026-09-09).** The own provider-agnostic AI pipeline is merged to master
-(Generate + Modify via AI, any model, ~4s; DX AI CTP fully removed — RPT-007..009 in DONE.md).
-The Blazor/Web variant (RPT-005) is merged; UI refinement deferred (RPT-010). The Codex code
-review round (RPT-011..016) is merged; the web UI refinement (RPT-010, concept in
-`DOCS/RPT-010-concept.md`) is on branch `rpt-010-web-ui` — see DONE.md.
+**Status: ACTIVE (2026-12-19).** The own AI pipeline (Generate + Modify via AI, both hosts) is the
+product. DevExpress's generation was measured again on 26.2 and stays out
+(`DOCS/RPT-020-benchmark.md`). Open work is on the board.
 The parking note below is historical (abandoned DX-CTP path).
 
 **Old status: PARKED (2026-07-19).** The exploration succeeded — the full pipeline works and is
