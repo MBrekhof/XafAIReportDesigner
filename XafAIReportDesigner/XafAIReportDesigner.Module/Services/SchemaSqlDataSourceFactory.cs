@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using DevExpress.Data.Filtering;
 using DevExpress.DataAccess.ConnectionParameters;
 using DevExpress.DataAccess.Sql;
 using DevExpress.XtraReports.UI;
@@ -90,6 +91,7 @@ namespace XafAIReportDesigner.Module.Services
             var issues = new List<string>();
             var relations = BuildRelationMap(schema);
             var columns = BuildColumnMap(schema);
+            var collections = BuildCollectionRelations(schema);
 
             ValidateBands(report.Bands, ResolveContext(report.DataMember, relations, columns, issues, "report"));
             return issues;
@@ -103,7 +105,7 @@ namespace XafAIReportDesigner.Module.Services
                         bandContext = ResolveContext(detailReport.DataMember, relations, columns, issues, $"band '{band.Name}'");
 
                     foreach (var binding in band.ExpressionBindings.Cast<ExpressionBinding>())
-                        ValidateExpression(binding.Expression, band.Name, band.Name, bandContext);
+                        ValidateExpression(binding.Expression, band.Name, band.Name, bandContext, inTable: false);
                     ValidateControls(band, band, bandContext);
                     if (band is DetailReportBand nested)
                         ValidateBands(nested.Bands, bandContext);
@@ -118,12 +120,12 @@ namespace XafAIReportDesigner.Module.Services
                     // with their own data context.
                     if (child is Band) continue;
                     foreach (var binding in child.ExpressionBindings.Cast<ExpressionBinding>())
-                        ValidateExpression(binding.Expression, child.Name, band.Name, contextEntity);
+                        ValidateExpression(binding.Expression, child.Name, band.Name, contextEntity, inTable: child is XRTableCell);
                     ValidateControls(child, band, contextEntity);
                 }
             }
 
-            void ValidateExpression(string expression, string controlName, string bandName, string contextEntity)
+            void ValidateExpression(string expression, string controlName, string bandName, string contextEntity, bool inTable)
             {
                 if (contextEntity == null) return;
                 if (string.IsNullOrWhiteSpace(expression))
@@ -131,41 +133,49 @@ namespace XafAIReportDesigner.Module.Services
                     issues.Add($"Control '{controlName}' (band '{bandName}'): expression is empty — bind it to a real field.");
                     return;
                 }
-                if (expression.Contains("[]"))
-                {
-                    issues.Add($"Control '{controlName}' (band '{bandName}'): expression contains an empty operand [] — bind it to a real field.");
-                    return;
-                }
                 // Syntax gate: the report evaluates expressions with the criteria-language parser,
                 // so a chain walk alone would pass "[Quantity] +" with zero issues (RPT-013).
-                // The parsed form also normalizes bare identifiers (Quantity + 1 → [Quantity] + 1),
-                // so the field walk below sees every operand, bracketed or not.
-                string normalized;
-                try { normalized = DevExpress.Data.Filtering.CriteriaOperator.Parse(expression).ToString(); }
+                CriteriaOperator parsed;
+                try { parsed = CriteriaOperator.Parse(expression); }
                 catch (DevExpress.Data.Filtering.Exceptions.CriteriaParserException ex)
                 {
                     issues.Add($"Control '{controlName}' (band '{bandName}'): expression does not parse — {ex.Message}");
                     return;
                 }
 
-                foreach (var chain in ExtractFieldChains(normalized))
+                FieldPathRewriter.Rewrite(parsed, contextEntity, relations, path =>
                 {
-                    var entity = contextEntity;
-                    for (int i = 0; i < chain.Count; i++)
+                    if (PathIssue(path, inTable) is string issue)
+                        issues.Add($"Control '{controlName}' (band '{bandName}'): [{path.Path.Replace(".", "].[")}] {issue}");
+                    return path.Path;
+                });
+            }
+
+            string PathIssue(FieldPath path, bool inTable)
+            {
+                var entity = path.Entity;
+                var segments = path.Path.Split('.');
+                if (segments.Contains("")) return "is an empty operand — bind it to a real field.";
+                var losesRows = false;
+                for (int i = 0; i < segments.Length; i++)
+                {
+                    if (relations.TryGetValue((entity, segments[i]), out var next))
                     {
-                        var segment = chain[i];
-                        var isLast = i == chain.Count - 1;
-                        if (relations.TryGetValue((entity, segment), out var next))
-                        {
-                            entity = next;
-                            continue;
-                        }
-                        if (isLast && columns[entity].Contains(segment))
-                            break;
-                        issues.Add($"Control '{controlName}' (band '{bandName}'): [{string.Join("].[", chain)}] does not resolve — '{segment}' is not a column or relation of \"{entity}\".");
-                        break;
+                        // DevExpress reads only the FIRST row behind a one-to-many step, except the last
+                        // step of an aggregate's own path: [OrdersOrderItems].Count() sees every item,
+                        // [OrdersOrderItems.OrderItemsProducts].Count() is always 1 (RPT-023).
+                        losesRows |= collections.Contains((entity, segments[i])) && !(path.IsCollection && i == segments.Length - 1);
+                        entity = next;
+                        continue;
                     }
+                    if (i < segments.Length - 1 || path.IsCollection || !columns[entity].Contains(segments[i]))
+                        return $"does not resolve — '{segments[i]}' is not a column or relation of \"{entity}\".";
                 }
+                // ponytail: not reported for single labels. An invoice has no customer of its own, and
+                // [InvoicesOrders].[OrdersCustomers].[CompanyName] is the sensible way to show one.
+                return losesRows && (inTable || path.InAggregate || path.IsCollection)
+                    ? "goes through a one-to-many relation and reads only the first related row — it needs its own level."
+                    : null;
             }
         }
 
@@ -208,6 +218,11 @@ namespace XafAIReportDesigner.Module.Services
             return map;
         }
 
+        /// <summary>The relations of <see cref="BuildRelationMap"/> that lead to many rows, not to a single one.</summary>
+        public static HashSet<(string Master, string RelationName)> BuildCollectionRelations(SchemaInfo schema) =>
+            ForeignKeys(schema).Where(f => f.OwnerTable != f.TargetTable)
+                .Select(f => (f.TargetTable, f.TargetTable + f.OwnerTable)).ToHashSet();
+
         public static Dictionary<string, HashSet<string>> BuildColumnMap(SchemaInfo schema)
         {
             var map = new Dictionary<string, HashSet<string>>();
@@ -219,24 +234,6 @@ namespace XafAIReportDesigner.Module.Services
                 map[entity.TableName] = cols;
             }
             return map;
-        }
-
-        /// <summary>
-        /// Extracts field chains from a parser-normalized expression: "[OrdersCustomers].[CompanyName]"
-        /// and the parser's own "[OrdersCustomers.CompanyName]" both yield two segments.
-        /// Report parameters (?name) are not bracketed and are ignored.
-        /// </summary>
-        private static IEnumerable<List<string>> ExtractFieldChains(string expression)
-        {
-            var matches = System.Text.RegularExpressions.Regex.Matches(expression,
-                @"\[([A-Za-z_][A-Za-z0-9_.]*)\](?:\s*\.\s*\[([A-Za-z_][A-Za-z0-9_.]*)\])*");
-            foreach (System.Text.RegularExpressions.Match m in matches)
-            {
-                var chain = new List<string>(m.Groups[1].Value.Split('.'));
-                foreach (System.Text.RegularExpressions.Capture c in m.Groups[2].Captures)
-                    chain.AddRange(c.Value.Split('.'));
-                yield return chain;
-            }
         }
 
         private static IEnumerable<(string OwnerTable, string FkColumn, string TargetTable)> ForeignKeys(SchemaInfo schema)

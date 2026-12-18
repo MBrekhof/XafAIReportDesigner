@@ -59,7 +59,9 @@ There is no formal test suite.
   `BuildSystemPrompt()` + `ParseSpec()` + `BuildReport()`. Encodes the proven band shapes (one
   DetailReportBand PER LEVEL, nested, each with its absolute path and EXPLICIT DataSource; one
   deep band drops every intermediate row but the first, RPT-018, `poc/nesting-check.cs`; totals as
-  top-level `Sum()` with `TextFormatString`) and `RepairChains()` (BFS over the relation graph
+  top-level `Sum()` with `TextFormatString`, over nested levels as `Sum([OrdersOrderItems].Sum(x))`;
+  a table column behind a one-to-many relation prints only the first related row, so the table gets
+  that level instead, RPT-023) and `RepairChains()` (BFS over the relation graph
   repairs under-/over-qualified and wrong-direction field chains). `poc/generate-poc.cs` is the
   headless harness driving this exact code.
 - **`AIReportDesignerForm`** — Report Designer shell: Database ribbon (Load/Save to

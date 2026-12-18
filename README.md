@@ -107,8 +107,8 @@ story in DOCS/DONE.md).
 - The own pipeline's spec covers title/master fields/nested levels/columns/totals — the common
   report shapes. Exotic layouts (cross-tabs, charts, side-by-side subreports) are not in the
   spec yet; extend `ReportSpec` + `ReportSpecTranslator` as needs appear. Only the innermost
-  level renders as a table; intermediate levels print their fields once per row, and totals are
-  per row of the level above the table (no grand total across intermediate rows).
+  level renders as a table; intermediate levels print their fields once per row. A total says
+  which rows it is for (`per`: each invoice, or each order); there is no total over the whole report.
 - Modify via AI rebuilds from the spec: designer edits are detected (see Features) but not
   merged back into the spec. Font/colour-only edits are not detected.
 - Keep prompts free of data semantics that contradict the schema (e.g. discount formulas) —

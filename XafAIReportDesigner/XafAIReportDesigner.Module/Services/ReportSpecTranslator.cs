@@ -2,6 +2,7 @@
 using System.Drawing;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using DevExpress.Data.Filtering;
 using DevExpress.DataAccess.ConnectionParameters;
 using DevExpress.XtraReports.UI;
 
@@ -12,7 +13,8 @@ namespace XafAIReportDesigner.Module.Services
     public record FieldSpec(string Expression, string? Label, string? Format);
     public record LevelSpec(string Relation, List<FieldSpec> HeaderFields, List<ColumnSpec> Columns);
     public record ColumnSpec(string Expression, string Header, string? Format, bool RightAlign);
-    public record TotalSpec(string Label, string Expression, string? Format);
+    /// <param name="Per">The view or relation whose rows each get this total; null: see OwnerLevel.</param>
+    public record TotalSpec(string Label, string Expression, string? Format, string? Per = null);
 
     /// <summary>
     /// Own AI report pipeline, deterministic half: an LLM (any provider) fills the
@@ -31,21 +33,23 @@ JSON shape:
   "masterView": string,              // the view the report iterates (one page/section per row)
   "pagePerMasterRow": bool,
   "masterFields": [ {"expression": string, "label": string|null, "format": string|null} ],
-  "levels": [                        // nested one-to-many drill-downs, outermost first
+  "levels": [                        // nested one-to-many drill-downs, outermost first; one entry per one-to-many step, also for a step that shows nothing itself (Invoices to OrderItems = InvoicesOrders, then OrdersOrderItems)
     {
       "relation": string,            // EXACTLY ONE relation name, valid from the previous level's entity (or from masterView for the first level)
       "headerFields": [ {"expression": string, "label": string|null, "format": string|null} ],  // INTERMEDIATE levels only: fields of this level's row, printed once per row of this level (e.g. per order). The INNERMOST level MUST use "headerFields": [] — everything it shows goes in columns.
       "columns": [ {"expression": string, "header": string, "format": string|null, "rightAlign": bool} ]  // table over THIS level's rows; only the innermost level's columns are rendered
     }
   ],
-  "totals": [ {"label": string, "expression": string, "format": string|null} ]   // rendered after the innermost table: per master row with one level, per row of the level above it with more levels
+  "totals": [ {"label": string, "per": string, "expression": string, "format": string|null} ]   // "per": the rows that each get their own total, see the rule below
 }
 
 Expression rules (DevExpress criteria language):
 - masterFields may use ONLY columns of the master view, e.g. [InvoiceNumber], or functions over them: FormatString('{0:d}', [InvoiceDate]).
 - headerFields/columns of a level use that level's entity columns, and lookups via relation names: [OrdersCustomers].[CompanyName].
+- A one-to-many relation in a column prints only the FIRST related row. Add a level for it instead.
 - Computed columns may use + - * / and parentheses, e.g. [Quantity] * [UnitPrice] * (1 - [Discount] / 100).
 - totals use aggregates over the innermost level's rows: Sum(expr), Count(), Avg(expr); literals allowed, e.g. Sum(...) * 0.21.
+- "per" of a total names what it is a total OF, not where the report starts: an order total has the relation that lists the orders (e.g. "InvoicesOrders"), an invoice total has the masterView "Invoices" and covers the innermost rows of ALL its orders. Never the innermost relation.
 - Use ONLY columns and relation names that exist in the schema below. Never invent fields.
 - Never show raw ID/uuid columns. Do not repeat the same information in masterFields and headerFields.
 - format values are FormatString placeholders such as "{0:n2}" or "{0:d}" (or null).
@@ -170,6 +174,11 @@ Expression rules (DevExpress criteria language):
             string connectionName, DataConnectionParametersBase connectionParams)
         {
             const float PageWidth = 650f;
+            // Models also put the table on a middle level and leave the innermost one without columns,
+            // which printed no rows at all. The empty levels go; ResolveLevels adds what is needed.
+            var tableLevel = spec.Levels.FindLastIndex(l => l.Columns.Count > 0);
+            if (tableLevel >= 0) spec = spec with { Levels = spec.Levels.Take(tableLevel + 1).ToList() };
+
             var report = new XtraReport
             {
                 DataSource = SchemaSqlDataSourceFactory.Create(schema, connectionName, connectionParams),
@@ -198,18 +207,22 @@ Expression rules (DevExpress criteria language):
             var rootDetail = FieldsBand(rootFields, PageWidth);
             report.Bands.Add(rootDetail);
 
+            var (levels, totals) = ResolveLevels(spec, relations, columns, SchemaSqlDataSourceFactory.BuildCollectionRelations(schema));
+
+            // Levels that print nothing themselves do not split the table: its header goes above them.
+            var headerLevel = levels.Count - 1;
+            while (headerLevel > 0 && levels[headerLevel - 1].Level.HeaderFields.Count == 0) headerLevel--;
+
             // One DetailReportBand per level, each NESTED in the previous one. A single band with the
             // full path iterates only the FIRST row of an intermediate level, so every other order of a
             // customer vanished without a warning (RPT-018). DataMember is the absolute path from the
             // master view, also for a nested band; the explicit DataSource is needed on every band,
             // without it only the first detail row prints.
-            DetailReportBand? lastBand = null;
-            var deepEntity = spec.MasterView;
+            var bands = new List<DetailReportBand>();
             var path = spec.MasterView;
-            for (int i = 0; i < spec.Levels.Count; i++)
+            for (int i = 0; i < levels.Count; i++)
             {
-                var level = spec.Levels[i];
-                if (relations.TryGetValue((deepEntity, level.Relation), out var target)) deepEntity = target;
+                var level = levels[i].Level;
                 path += "." + level.Relation;
                 var band = new DetailReportBand
                 {
@@ -220,70 +233,199 @@ Expression rules (DevExpress criteria language):
                 // A row without children prints nothing here, not one blank child row.
                 band.ReportPrintOptions.PrintOnEmptyDataSource = false;
 
-                if (i < spec.Levels.Count - 1)
+                var tableColumns = levels[^1].Level.Columns;
+                if (i == headerLevel && tableColumns.Count > 0)
                 {
-                    band.Bands.Add(FieldsBand(level.HeaderFields
-                        .Select(f => f with { Expression = RepairChains(f.Expression, deepEntity, relations, columns) })
-                        .ToList(), PageWidth));
+                    var columnsHeader = new GroupHeaderBand { HeightF = 26, Name = "hdr_" + level.Relation };
+                    columnsHeader.Controls.Add(BuildRow(tableColumns, PageWidth, isHeader: true));
+                    band.Bands.Add(columnsHeader);
+                }
+
+                if (i < levels.Count - 1)
+                {
+                    band.Bands.Add(FieldsBand(level.HeaderFields, PageWidth));
                 }
                 else
                 {
                     // ponytail: the innermost level's headerFields have no band to live in (its rows ARE
                     // the table) — the prompt forbids them; if a model still emits them they are dropped.
-                    var repairedColumns = level.Columns
-                        .Select(c => c with { Expression = RepairChains(c.Expression, deepEntity, relations, columns) })
-                        .ToList();
-                    var detail = new DetailBand { HeightF = repairedColumns.Count > 0 ? 24 : 0 };
-                    if (repairedColumns.Count > 0)
-                    {
-                        var columnsHeader = new GroupHeaderBand { HeightF = 26, Name = "hdr_" + level.Relation };
-                        columnsHeader.Controls.Add(BuildRow(repairedColumns, PageWidth, isHeader: true));
-                        band.Bands.Add(columnsHeader);
-                        detail.Controls.Add(BuildRow(repairedColumns, PageWidth, isHeader: false));
-                    }
+                    var detail = new DetailBand { HeightF = tableColumns.Count > 0 ? 24 : 0 };
+                    if (tableColumns.Count > 0) detail.Controls.Add(BuildRow(tableColumns, PageWidth, isHeader: false));
                     band.Bands.Add(detail);
                 }
-                (lastBand?.Bands ?? report.Bands).Add(band);
-                lastBand = band;
+                (bands.Count > 0 ? bands[^1].Bands : report.Bands).Add(band);
+                bands.Add(band);
             }
 
-            if (spec.Totals.Count > 0 && lastBand != null)
-            {
-                var footer = new GroupFooterBand { HeightF = spec.Totals.Count * 22 + 8 };
-                float ty = 4;
-                for (int i = 0; i < spec.Totals.Count; i++)
-                {
-                    var total = spec.Totals[i];
-                    var isLast = i == spec.Totals.Count - 1;
-                    footer.Controls.Add(new XRLabel
-                    {
-                        Text = total.Label, WidthF = 200, HeightF = 20, TopF = ty, LeftF = PageWidth - 360,
-                        TextAlignment = DevExpress.XtraPrinting.TextAlignment.MiddleRight,
-                        Font = new Font("Segoe UI", 9.75f, isLast ? FontStyle.Bold : FontStyle.Regular),
-                    });
-                    // Aggregates must be the TOP-LEVEL expression (a FormatString wrapper defeats
-                    // summary evaluation) — format goes in TextFormatString, the proven DX shape.
-                    var value = new XRLabel
-                    {
-                        WidthF = 160, HeightF = 20, TopF = ty, LeftF = PageWidth - 160,
-                        TextAlignment = DevExpress.XtraPrinting.TextAlignment.MiddleRight,
-                        Font = new Font("Segoe UI", 9.75f, isLast ? FontStyle.Bold : FontStyle.Regular),
-                        TextFormatString = NormalizeFormat(total.Format) ?? "{0:n2}",
-                    };
-                    var aggregate = Regex.Replace(total.Expression, @"\bsum(Sum|Count|Avg|Min|Max)\b", "$1");
-                    aggregate = RepairChains(aggregate, deepEntity, relations, columns);
-                    value.ExpressionBindings.Add(new ExpressionBinding("Text", aggregate));
-                    footer.Controls.Add(value);
-                    ty += 22;
-                }
-                lastBand.Bands.Add(footer);
-            }
+            // A total per row of level N (-1 is the master row) sits in the footer of the band below it.
+            if (levels.Count > 0)
+                foreach (var group in totals.GroupBy(t => OwnerLevel(t, spec, levels)))
+                    bands[group.Key + 1].Bands.Add(TotalsBand(group
+                        .Select(t => t with { Expression = TotalExpression(t.Expression, group.Key, spec.MasterView, levels, relations) })
+                        .ToList(), PageWidth));
 
             if (spec.PagePerMasterRow)
                 // On the master row itself: a level that prints nothing cannot carry the break.
                 rootDetail.PageBreak = PageBreak.BeforeBandExceptFirstEntry;
 
             return report;
+        }
+
+        private static GroupFooterBand TotalsBand(List<TotalSpec> totals, float pageWidth)
+        {
+            var footer = new GroupFooterBand { HeightF = totals.Count * 22 + 8 };
+            float y = 4;
+            foreach (var total in totals)
+            {
+                var font = new Font("Segoe UI", 9.75f, total == totals[^1] ? FontStyle.Bold : FontStyle.Regular);
+                footer.Controls.Add(new XRLabel
+                {
+                    Text = total.Label, WidthF = 200, HeightF = 20, TopF = y, LeftF = pageWidth - 360,
+                    TextAlignment = DevExpress.XtraPrinting.TextAlignment.MiddleRight,
+                    Font = font,
+                });
+                // Aggregates must be the TOP-LEVEL expression (a FormatString wrapper defeats
+                // summary evaluation) — format goes in TextFormatString, the proven DX shape.
+                var value = new XRLabel
+                {
+                    WidthF = 160, HeightF = 20, TopF = y, LeftF = pageWidth - 160,
+                    TextAlignment = DevExpress.XtraPrinting.TextAlignment.MiddleRight,
+                    Font = font,
+                    TextFormatString = NormalizeFormat(total.Format) ?? "{0:n2}",
+                };
+                value.ExpressionBindings.Add(new ExpressionBinding("Text", total.Expression));
+                footer.Controls.Add(value);
+                y += 22;
+            }
+            return footer;
+        }
+
+        /// <summary>
+        /// The spec's levels with their entities and repaired expressions, plus the repaired totals.
+        /// A column that steps through a one-to-many relation ([OrdersOrderItems].[Quantity] on an
+        /// order row) prints the FIRST related row only, so the table gets the missing level instead
+        /// (RPT-023). Columns into two different collections cannot share a table; those stay as they
+        /// are and ValidateBindings reports them.
+        /// </summary>
+        private static (List<(LevelSpec Level, string Entity)> Levels, List<TotalSpec> Totals) ResolveLevels(ReportSpec spec,
+            Dictionary<(string, string), string> relations, Dictionary<string, HashSet<string>> columns, HashSet<(string, string)> collections)
+        {
+            var levels = new List<(LevelSpec Level, string Entity)>();
+            var entity = spec.MasterView;
+            foreach (var level in spec.Levels)
+            {
+                if (relations.TryGetValue((entity, level.Relation), out var target)) entity = target;
+                levels.Add((level with
+                {
+                    HeaderFields = level.HeaderFields.Select(f => f with { Expression = Repair(f.Expression) }).ToList(),
+                    Columns = level.Columns.Select(c => c with { Expression = Repair(c.Expression) }).ToList(),
+                }, entity));
+            }
+            var totals = spec.Totals
+                .Select(t => t with { Expression = Repair(Regex.Replace(t.Expression, @"\bsum(Sum|Count|Avg|Min|Max)\b", "$1")) })
+                .ToList();
+
+            while (levels.Count > 0 && MissingRelation() is string relation)
+            {
+                var level = levels[^1].Level;
+                var child = relations[(entity, relation)];
+                var back = LookupTo(entity, child, relations);
+                string ToChild(string expression) => FieldPathRewriter.Rewrite(expression, entity, relations, p =>
+                    p.Nested ? p.Path : p.Path.StartsWith(relation + ".") ? p.Path[(relation.Length + 1)..] : back + "." + p.Path);
+
+                totals = totals.Select(t => t with { Expression = ToChild(t.Expression) }).ToList();
+                levels[^1] = (level with { Columns = [] }, entity);
+                levels.Add((new LevelSpec(relation, [],
+                    level.Columns.Select(c => c with { Expression = ToChild(c.Expression) }).ToList()), child));
+                entity = child;
+            }
+            return (levels, totals);
+
+            string Repair(string expression) => RepairChains(expression, entity, relations, columns);
+
+            // The one collection the table's columns step into; null when there is none or no single one.
+            string? MissingRelation()
+            {
+                var paths = levels[^1].Level.Columns.SelectMany(c => FieldPathRewriter.Paths(c.Expression, entity, relations)).ToList();
+                var steps = paths.Where(p => p.Path.Contains('.')).Select(p => p.Path.Split('.')[0])
+                    .Where(s => collections.Contains((entity, s))).Distinct().ToList();
+                return steps.Count == 1 && !paths.Any(p => p.InAggregate || p.IsCollection) ? steps[0] : null;
+            }
+        }
+
+        /// <summary>The relation that leads from a detail entity back to its single master row.</summary>
+        private static string? LookupTo(string master, string detail, Dictionary<(string, string), string> relations) =>
+            relations.Keys.FirstOrDefault(k => k.Item1 == detail && relations[k] == master).Item2;
+
+        /// <summary>
+        /// Index of the level whose rows the total belongs to; -1 is the master row. Without "per"
+        /// (specs from before RPT-023) that is the level above the innermost one the spec names.
+        /// </summary>
+        private static int OwnerLevel(TotalSpec total, ReportSpec spec, List<(LevelSpec Level, string Entity)> levels)
+        {
+            if (string.IsNullOrWhiteSpace(total.Per)) return spec.Levels.Count - 2;
+            if (total.Per == spec.MasterView) return -1;
+            var owner = levels.FindIndex(l => l.Level.Relation == total.Per);
+            // Guessing would print a wrong total without a warning; the pipeline rolls again instead.
+            if (owner < 0 || owner == levels.Count - 1) throw new InvalidOperationException(
+                $"Total '{total.Label}': \"per\" is '{total.Per}', which is neither the master view nor a level above the innermost one.");
+            return owner;
+        }
+
+        /// <summary>
+        /// Aggregates over the innermost rows, for a footer that may sit several levels higher:
+        /// Sum(x) per invoice becomes Sum([OrdersOrderItems].Sum(x)) over the invoice's orders.
+        /// </summary>
+        private static string TotalExpression(string expression, int owner, string masterView,
+            List<(LevelSpec Level, string Entity)> levels, Dictionary<(string, string), string> relations)
+        {
+            return RootAggregateRewriter.Rewrite(expression, aggregate =>
+            {
+                var (type, value, condition) = (aggregate.AggregateType, aggregate.AggregatedExpression, aggregate.Condition);
+                var row = levels.Count - 1;
+
+                // Sum([OrderItemsOrders].[Freight]) over the items counts an order's freight once per
+                // item. When every field belongs to the row above, aggregate over those rows.
+                while (row > owner && LookupTo(row == 0 ? masterView : levels[row - 1].Entity, levels[row].Entity, relations) is string up)
+                {
+                    var paths = new List<FieldPath>();
+                    Walk(value, p => { paths.Add(p); return p.Path; });
+                    Walk(condition, p => { paths.Add(p); return p.Path; });
+                    paths.RemoveAll(p => p.Nested);
+                    if (paths.Count == 0 || !paths.All(p => p.Path.StartsWith(up + "."))) break;
+                    // The field is on the total's own row: one value, whatever the number of rows.
+                    if (row == owner + 1) return type == Aggregate.Sum ? AggregateOperand.TopLevel(Aggregate.Max, value) : aggregate;
+                    string Strip(FieldPath p) => p.Nested ? p.Path : p.Path[(up.Length + 1)..];
+                    (value, condition) = (Walk(value, Strip), Walk(condition, Strip));
+                    row--;
+                }
+
+                if (row == owner + 1)
+                    return row == levels.Count - 1 ? aggregate : new AggregateOperand(null, value, type, condition);
+                return type switch
+                {
+                    Aggregate.Sum or Aggregate.Count or Aggregate.Min or Aggregate.Max => Nest(type, condition),
+                    // Not an average of averages. 1.0: DevExpress divides two integers as integers.
+                    Aggregate.Avg => new BinaryOperator(
+                        new BinaryOperator(Nest(Aggregate.Sum, condition), new OperandValue(1.0), BinaryOperatorType.Multiply),
+                        Nest(Aggregate.Count, CriteriaOperator.And(condition, new NotOperator(new NullOperator(value)))),
+                        BinaryOperatorType.Divide),
+                    _ => throw new InvalidOperationException($"Total '{expression}': {type} cannot run over nested levels."),
+                };
+
+                CriteriaOperator Walk(CriteriaOperator part, Func<FieldPath, string> rewrite) =>
+                    FieldPathRewriter.Rewrite(part, levels[row].Entity, relations, rewrite);
+
+                CriteriaOperator Nest(Aggregate inner, CriteriaOperator filter)
+                {
+                    var outer = inner is Aggregate.Min or Aggregate.Max ? inner : Aggregate.Sum;
+                    CriteriaOperator nested = new AggregateOperand(new OperandProperty(levels[row].Level.Relation),
+                        inner == Aggregate.Count ? null : value, inner, filter);
+                    for (int i = row - 1; i > owner + 1; i--)
+                        nested = new AggregateOperand(new OperandProperty(levels[i].Level.Relation), nested, outer, null);
+                    return AggregateOperand.TopLevel(outer, nested);
+                }
+            });
         }
 
         private static XRTable BuildRow(List<ColumnSpec> columns, float pageWidth, bool isHeader)
@@ -365,53 +507,55 @@ Expression rules (DevExpress criteria language):
         private static string RepairChains(string expression, string contextEntity,
             Dictionary<(string, string), string> relations, Dictionary<string, HashSet<string>> columns)
         {
-            return Regex.Replace(expression,
-                @"\[([A-Za-z_][A-Za-z0-9_]*)\](?:\s*\.\s*\[[A-Za-z0-9_]+\])*",
-                m =>
+            // The rows of [Relation].Sum(...) are not guessed: a wrong one is reported by validation.
+            return FieldPathRewriter.Rewrite(expression, contextEntity, relations,
+                p => p.IsCollection ? p.Path : RepairPath(p.Entity, p.Path));
+
+            string RepairPath(string context, string path)
+            {
+                var segments = path.Split('.');
+                if (Resolves(context, segments)) return path;
+
+                // Over-qualified chain whose remainder still names a relation: drop the
+                // redundant leading segments ([OrdersOrderItems].[OrderItemsProducts].[UnitPrice]
+                // from OrderItems → [OrderItemsProducts].[UnitPrice]). The remainder carries
+                // its own relation, so the intent survives.
+                for (int k = 1; k < segments.Length - 1; k++)
+                    if (Resolves(context, segments[k..]))
+                        return string.Join(".", segments[k..]);
+
+                // Wrong-direction relation segment (e.g. [ProductsOrderItems] used from
+                // OrderItems): swap for the relation from the current entity to the
+                // misused name's master entity, then re-check. This runs BEFORE dropping
+                // down to a bare column: [ProductsOrderItems].[UnitPrice] means the
+                // product's price, and a bare [UnitPrice] would silently bind the order
+                // line's price instead (RPT-012).
+                if (RepairSegments(context, segments) is string[] fixedSegments)
+                    return string.Join(".", fixedSegments);
+
+                // Last resort before the graph search: the bare column resolves locally.
+                if (Resolves(context, segments[^1..]))
+                    return segments[^1];
+
+                // BFS for the shortest relation path whose end entity resolves the chain.
+                var queue = new Queue<(string Entity, List<string> Path)>();
+                var visited = new HashSet<string> { context };
+                queue.Enqueue((context, new List<string>()));
+                while (queue.Count > 0)
                 {
-                    var segments = m.Value.Replace("[", "").Replace("]", "").Split('.').Select(s => s.Trim()).ToArray();
-                    if (Resolves(contextEntity, segments)) return m.Value;
-
-                    // Over-qualified chain whose remainder still names a relation: drop the
-                    // redundant leading segments ([OrdersOrderItems].[OrderItemsProducts].[UnitPrice]
-                    // from OrderItems → [OrderItemsProducts].[UnitPrice]). The remainder carries
-                    // its own relation, so the intent survives.
-                    for (int k = 1; k < segments.Length - 1; k++)
-                        if (Resolves(contextEntity, segments[k..]))
-                            return string.Join(".", segments[k..].Select(s => $"[{s}]"));
-
-                    // Wrong-direction relation segment (e.g. [ProductsOrderItems] used from
-                    // OrderItems): swap for the relation from the current entity to the
-                    // misused name's master entity, then re-check. This runs BEFORE dropping
-                    // down to a bare column: [ProductsOrderItems].[UnitPrice] means the
-                    // product's price, and a bare [UnitPrice] would silently bind the order
-                    // line's price instead (RPT-012).
-                    if (RepairSegments(contextEntity, segments) is string[] fixedSegments)
-                        return string.Join(".", fixedSegments.Select(s => $"[{s}]"));
-
-                    // Last resort before the graph search: the bare column resolves locally.
-                    if (Resolves(contextEntity, segments[^1..]))
-                        return $"[{segments[^1]}]";
-
-                    // BFS for the shortest relation path whose end entity resolves the chain.
-                    var queue = new Queue<(string Entity, List<string> Path)>();
-                    var visited = new HashSet<string> { contextEntity };
-                    queue.Enqueue((contextEntity, new List<string>()));
-                    while (queue.Count > 0)
+                    var (entity, pathSoFar) = queue.Dequeue();
+                    foreach (var ((master, relationName), target) in relations.Select(kv => (kv.Key, kv.Value)))
                     {
-                        var (entity, pathSoFar) = queue.Dequeue();
-                        foreach (var ((master, relationName), target) in relations.Select(kv => (kv.Key, kv.Value)))
-                        {
-                            if (master != entity || !visited.Add(target)) continue;
-                            var candidate = new List<string>(pathSoFar) { relationName };
-                            if (candidate.Count > 3) continue;
-                            if (Resolves(target, segments))
-                                return string.Concat(candidate.Select(s => $"[{s}].")) + m.Value;
-                            queue.Enqueue((target, candidate));
-                        }
+                        if (master != entity || !visited.Add(target)) continue;
+                        var candidate = new List<string>(pathSoFar) { relationName };
+                        if (candidate.Count > 3) continue;
+                        if (Resolves(target, segments))
+                            return string.Join(".", candidate) + "." + path;
+                        queue.Enqueue((target, candidate));
                     }
-                    return m.Value; // unresolvable — validation will flag it
-                });
+                }
+                return path; // unresolvable — validation will flag it
+            }
 
             bool Resolves(string entity, string[] segments)
             {

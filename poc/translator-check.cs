@@ -29,12 +29,12 @@ var report = ReportSpecTranslator.BuildReport(spec, schema, "X", conn);
 var expressions = AllExpressions(report).ToList();
 
 Assert(expressions.Contains("'Customer''s ref: ' + [InvoiceNumber]"), "apostrophe in label is doubled", expressions);
-Assert(expressions.Contains("FormatString('{0:n2}', [OrderItemsProducts].[UnitPrice])"),
+Assert(expressions.Contains("FormatString('{0:n2}', [OrderItemsProducts.UnitPrice])"),
     "wrong-direction chain repaired to the PRODUCT price, not stripped to the line price", expressions);
 Assert(expressions.Contains("[Quantity]"), "over-qualified chain still stripped", expressions);
-Assert(expressions.Contains("[OrderItemsProducts].[UnitPrice]"),
+Assert(expressions.Contains("[OrderItemsProducts.UnitPrice]"),
     "over-qualified chain keeps its explicit relation (not rewritten into a parent round trip)", expressions);
-Assert(!expressions.Any(e => e.Contains("[OrderItemsOrders].[OrdersOrderItems]")),
+Assert(!expressions.Any(e => e.Contains("OrderItemsOrders")),
     "no hop-by-hop rewrite into a collection lookup", expressions);
 Assert(expressions.Contains("'Customer: ' + [OrdersCustomers].[CompanyName]"),
     "intermediate headerFields bind from their own level", expressions);
@@ -100,6 +100,42 @@ Assert(!ReportSpecTranslator.HasManualEdits(reloaded), "reverting the filter cle
 reloaded.Bands.OfType<DetailBand>().First().Controls.Add(new XRPictureBox { Name = "logo", WidthF = 50, HeightF = 50 });
 Assert(ReportSpecTranslator.HasManualEdits(reloaded), "added control is detected as a manual edit", []);
 Assert(!ReportSpecTranslator.HasManualEdits(flatReport), "report without fingerprint (pre-RPT-015) reports no edits", []);
+
+// 6. RPT-023: a column behind a one-to-many relation gets its own level; the validator reports what is left.
+var oneLevel = new ReportSpec("One", "Invoices", true, [new FieldSpec("[InvoicesOrders].[OrdersCustomers].[CompanyName]", null, null)],
+    [new LevelSpec("InvoicesOrders", [], [new ColumnSpec("[OrdersOrderItems].[Quantity]", "Qty", null, true), new ColumnSpec("[OrderDate]", "Date", null, false)])],
+    [new TotalSpec("Items", "Sum([OrdersOrderItems].[Quantity])", null)]);
+var oneReport = ReportSpecTranslator.BuildReport(oneLevel, schema, "X", conn);
+var oneExpressions = AllExpressions(oneReport).ToList();
+Assert(oneExpressions.Contains("[Quantity]") && oneExpressions.Contains("[OrderItemsOrders.OrderDate]"),
+    "the table moves to the order items, the order's own column follows as a lookup", oneExpressions);
+Assert(oneExpressions.Contains("Sum([OrdersOrderItems][].Sum([Quantity]))"), "the total stays per invoice", oneExpressions);
+Assert(Issues(oneLevel).Count == 0, "no issue left, and a customer label through the orders is accepted", Issues(oneLevel));
+
+ReportSpec Columns(string view, string relation, params string[] columns) =>
+    new("C", view, false, [], [new LevelSpec(relation, [], columns.Select(c => new ColumnSpec(c, "c", null, false)).ToList())], []);
+IReadOnlyList<string> Issues(ReportSpec s) => SchemaSqlDataSourceFactory.ValidateBindings(ReportSpecTranslator.BuildReport(s, schema, "X", conn), schema);
+
+Assert(Issues(Columns("Suppliers", "SuppliersProducts", "[ProductsCategories].[CategoriesProducts].[Name]")).Any(i => i.Contains("first related row")),
+    "a one-to-many step behind a lookup is reported", []);
+Assert(Issues(Columns("Customers", "CustomersOrders", "[OrderDate]", "[OrdersOrderItems].Sum([Quantity] * [UnitPrice])")).Count == 0,
+    "an aggregate over a related collection is left alone", Issues(Columns("Customers", "CustomersOrders", "[OrderDate]", "[OrdersOrderItems].Sum([Quantity] * [UnitPrice])")));
+Assert(Issues(Columns("Customers", "CustomersOrders", "[OrdersOrderItems].Sum([Nope])")).Any(i => i.Contains("'Nope' is not a column")),
+    "an unknown field inside a collection aggregate is reported", []);
+Assert(Issues(Columns("Customers", "CustomersOrders", "[] + 1")).Any(i => i.Contains("empty operand")), "an empty operand is reported", []);
+Assert(Issues(Columns("Customers", "CustomersOrders", "[OrdersOrderItems.OrderItemsProducts].Count()")).Any(i => i.Contains("first related row")),
+    "an aggregate over a path that steps through a collection is reported", []);
+var parentRow = new ReportSpec("P", "Invoices", false, [], [new LevelSpec("InvoicesOrders", [new FieldSpec("[^].[InvoiceNumber]", null, null)], []),
+    new LevelSpec("OrdersOrderItems", [], [new ColumnSpec("[^.OrderDate]", "d", null, false), new ColumnSpec("[Quantity]", "q", null, true)])], []);
+Assert(Issues(parentRow).Count == 0, "parent-row paths (^) give no false issue", Issues(parentRow));
+try
+{
+    ReportSpecTranslator.BuildReport(oneLevel with { Totals = [new TotalSpec("T", "Count()", null, "Nope")] }, schema, "X", conn);
+    Assert(false, "an unknown \"per\" fails the roll", []);
+}
+catch (InvalidOperationException ex) { Assert(ex.Message.Contains("'Nope'"), "an unknown \"per\" fails the roll", [ex.Message]); }
+Assert(ReportSpecTranslator.ParseSpec("""{"masterView":"Invoices","totals":[{"expression":"Count()","per":"Invoices"}]}""")!.Totals[0].Per == "Invoices",
+    "ParseSpec reads per", []);
 
 Console.WriteLine("translator-check: all assertions passed");
 return 0;
