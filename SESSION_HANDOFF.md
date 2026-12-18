@@ -2,7 +2,7 @@
 
 ## State
 
-RPT-023 (CARD-3625) is finished in bb4d68d, on branch `rpt-023-one-to-many-columns` (from master, pushed, not merged). Invoice reports now print every item and one set of totals per invoice. The result and the benchmark are in the card's conclusion.
+RPT-023 (CARD-3625) is finished in bb4d68d, merged to master on 2026-12-18. Invoice reports now print every item and one set of totals per invoice. The result and the benchmark are in the card's conclusion.
 
 | Our pipeline | Before | After |
 |---|---|---|
@@ -15,13 +15,12 @@ RPT-020 (CARD-3621) is still half done, on branch `rpt-020-dx-benchmark`. The De
 
 ## Next, in this order
 
-1. Martin: merge `rpt-023-one-to-many-columns` to master.
-2. RPT-020: rebase its branch on master, do the DevExpress customers runs with the stronger model, then the table and the keep/switch conclusion in DOCS/DONE.md.
-3. RPT-021 (CARD-3622): read the note on the card about false analyzer errors first. Then RPT-022 (CARD-3623). RPT-024 (CARD-3630, product ids printed instead of names) is in Backlog.
+1. RPT-020: bring its branch up to date with master. Run both prompts with gpt-6.3-astra, for DevExpress and for ours, 3 runs each. Then the review, and the table and keep/switch conclusion in the card's conclusion.
+2. RPT-021 (CARD-3622): read the note on the card about false analyzer errors first. Then RPT-022 (CARD-3623). RPT-024 (CARD-3630, product ids printed instead of names) is in Backlog.
 
-## Open question for Martin
+## Decided
 
-Which stronger model should RPT-020 use? gpt-5.2 is the only one that completed under DevExpress 26.1, so the timings compare. The key also offers gpt-5.4, gpt-5.5, gpt-5.6, and gpt-6 up to gpt-6.3-astra.
+Martin, 2026-12-18: the stronger model for RPT-020 is a newer one instead of gpt-5.2. Claude reads that as gpt-6.3-astra, the newest on the key. The gpt-5.2 measurements stay in the table as they are; the missing DevExpress gpt-5.2 customers runs are not done.
 
 ## Watch out
 
