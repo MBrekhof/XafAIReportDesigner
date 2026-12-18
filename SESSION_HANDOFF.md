@@ -2,12 +2,12 @@
 
 ## Done
 
-- RPT-018: reports with two or more levels print every row. Commit ccfba7a on branch `rpt-018-nested-levels`, pushed, not merged to master.
+- RPT-018: reports with two or more levels print every row. Commit ccfba7a, merged to master.
 - Decision (Martin): keep our own AI pipeline, move to DevExpress 26.2.3, and try DevExpress's "Fix Issues with AI" next to it.
 
 ## Next, in this order
 
-1. RPT-019 (CARD-3620): upgrade to DevExpress 26.2.3 with EF Core 10 and Npgsql 10. Start from `rpt-018-nested-levels`, or from master once that is merged.
+1. RPT-019 (CARD-3620): upgrade to DevExpress 26.2.3 with EF Core 10 and Npgsql 10. Branch off master.
 2. RPT-020 (CARD-3621): time DevExpress report generation against ours.
 3. RPT-021 (CARD-3622): try "Fix Issues with AI".
 4. RPT-022 (CARD-3623): filter, report parameter, omitted list, smaller data source.
