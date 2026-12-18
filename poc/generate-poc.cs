@@ -21,7 +21,7 @@ using Microsoft.Extensions.AI;
 using Npgsql;
 using XafAIReportDesigner.Module.Services;
 
-var scratch = @"C:\Users\marti\AppData\Local\Temp\claude\C--projects-XafAIReportDesigner\77dafe7e-785d-4ecc-ae67-832a9096119f\scratchpad";
+var scratch = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "generate-poc")).FullName;
 var connString = "Host=localhost;Port=5432;Database=xafaireportdesigner;Username=xaf;Password=xaf123";
 var model = Environment.GetEnvironmentVariable("MODEL_OVERRIDE") ?? "gpt-5.4-mini";
 var reportName = Environment.GetEnvironmentVariable("REPORT_NAME") ?? "PoC-Invoice";
