@@ -76,6 +76,9 @@ There is no formal test suite.
 - The own pipeline has no model restriction (default gpt-5.4-mini, `OpenAI:GenerateModel`).
   Historical: the removed DX CTP workflow ran ONLY on gpt-5.2 at Temperature 1 — if the DX AI
   integration is ever revisited, start from the DONE.md recipes, not from scratch.
+- ANY edit of `SpecInstructions` can shift unrelated output: one reworded comment moved 12 of 15
+  invoice totals to the orders. Run `poc/prompt-check.cs -- 8` and `poc/dx-benchmark.cs` (ours,
+  both reports, 10+ runs) after every edit. Naming a language in the prompt makes the model use one.
 - `SpecPipeline` stores the result schema in the layout (`RebuildResultSchema`). Without it the
   designers flag every correct binding, and "Fix Issues with AI" works on those (RPT-021).
 - "Fix Issues with AI" calls tools; gpt-6 models refuse those on Chat Completions, which LLMTornado

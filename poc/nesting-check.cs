@@ -82,7 +82,7 @@ Equal(itemsPerInvoice, Count(three, "ITEMROW"), "three levels: every row printed
 Amounts($"""SELECT sum(p."UnitPrice") {FromProducts}""", three, "SUM", "three levels: sum per invoice");
 Amounts($"""SELECT avg(p."UnitPrice") {FromProducts}""", three, "AVG", "three levels: average per invoice");
 
-var perOrder = Totals(twoLevels, "InvoicesOrders", ("SUB", $"Sum({Amount})"), ("FRT", "Sum([OrderItemsOrders].[Freight])"));
+var perOrder = Totals([twoLevels[0] with { HeaderFields = [new FieldSpec("[OrderDate]", null, null)] }, twoLevels[1]], "InvoicesOrders", ("SUB", $"Sum({Amount})"), ("FRT", "Sum([OrderItemsOrders].[Freight])"));
 Amounts($"SELECT sum({SqlAmount}) {FromItems} GROUP BY o.\"ID\"", perOrder, "SUB", "total per order");
 Amounts("""SELECT "Freight" FROM "Orders" WHERE "InvoiceId" IS NOT NULL""", perOrder, "FRT", "an order's own freight is not multiplied by its items");
 

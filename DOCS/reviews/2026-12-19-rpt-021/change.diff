@@ -1,0 +1,460 @@
+diff --git a/CLAUDE.md b/CLAUDE.md
+index 76562b5..8538ae3 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -12,9 +12,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
+ Standalone WinForms AI-powered report designer built on DevExpress XtraReports 26.2. All AI
+ runs through the **own pipeline** (Database ribbon → Generate from Prompt / Modify via AI) —
+ any LLM via LLMTornado fills a report-spec JSON, the deterministic `ReportSpecTranslator`
+-(Module) builds the XtraReport; ~4s per generation. The DevExpress AI CTP integration
+-(wizard/chat behaviors) was evaluated and REMOVED 2026-07-19 — slow, gpt-5.2-only, unreliable
+-chat; recipes preserved in DOCS/DONE.md. Entity metadata is discovered via reflection from a
++(Module) builds the XtraReport; ~4s per generation. DevExpress's report generation (wizard/chat
++behaviors) was REMOVED 2026-07-19 and measured again on 26.2 (`DOCS/RPT-020-benchmark.md`): keep
++ours. Its "Fix Issues with AI" in the error list IS used, in both hosts (RPT-021). Entity metadata is discovered via reflection from a
+ shared Module assembly containing Northwind-style business objects.
+ 
+ ## Build & Run Commands
+@@ -76,6 +76,11 @@ There is no formal test suite.
+ - The own pipeline has no model restriction (default gpt-5.4-mini, `OpenAI:GenerateModel`).
+   Historical: the removed DX CTP workflow ran ONLY on gpt-5.2 at Temperature 1 — if the DX AI
+   integration is ever revisited, start from the DONE.md recipes, not from scratch.
++- `SpecPipeline` stores the result schema in the layout (`RebuildResultSchema`). Without it the
++  designers flag every correct binding, and "Fix Issues with AI" works on those (RPT-021).
++- "Fix Issues with AI" calls tools; gpt-6 models refuse those on Chat Completions, which LLMTornado
++  uses here. Our own pipeline uses no tools.
++- The web designer adds empty margin bands on every save; `LayoutFingerprint` skips them.
+ - Repair-style requests (`PromptToReportRequest` with an existing report) regenerate broadly AND
+   mutate the passed instance — use fresh-roll + keep-best instead.
+ - Full recipes and gotchas: `DOCS/DONE.md` (RPT-001…RPT-004 entries).
+diff --git a/DOCS/RPT-020-benchmark.md b/DOCS/RPT-020-benchmark.md
+new file mode 100644
+index 0000000..107c1f1
+--- /dev/null
++++ b/DOCS/RPT-020-benchmark.md
+@@ -0,0 +1,33 @@
++# RPT-020: DevExpress report generation against our pipeline
++
++**Conclusion: keep our own pipeline.** It is about 20 times faster on the same model, uses about 35 times fewer tokens, and is the only one that delivered a correct invoice report. DevExpress needs its largest supported model to get the amounts right. What DevExpress does better is the look: with gpt-6.3-astra its invoice is the nicer document.
++
++Measured on 2026-12-18 and 19 with `poc/dx-benchmark.cs`: DevExpress 26.2.3, temperature 1, and the same prompt, schema, database and model for both pipelines. "Correct" means every item row, line total and total in the PDF matches the database, and every invoice or customer starts on its own page.
++
++| Pipeline | Model | Report | Seconds | Tokens | Correct |
++|---|---|---|---|---|---|
++| Ours | gpt-5.4-mini | invoice | 2-6 | 3,200-6,700 | 29 of 30 |
++| Ours | gpt-5.4-mini | customers | 2-6 | 3,000-9,300 | 28 of 30 |
++| Ours | gpt-5.2 | invoice | 8-9 | about 3,000 | 3 of 3 |
++| Ours | gpt-5.2 | customers | 6-7 | about 2,900 | 3 of 3 |
++| Ours | gpt-6.3-astra | invoice | 9-10 | about 3,400 | 3 of 3 |
++| Ours | gpt-6.3-astra | customers | 7 | about 3,200 | 3 of 3 |
++| DevExpress | gpt-5.4-mini | invoice | 43-95 | 93,000-256,000 | 0 of 3: one empty report, two with a third of the items |
++| DevExpress | gpt-5.4-mini | customers | 58-81 | 129,000-225,000 | 0 of 3: the preview fails with "Invalid data member" |
++| DevExpress | gpt-5.2 | invoice | 182-281 | 161,000-177,000 | 0 of 3: all items, no invoice totals |
++| DevExpress | gpt-5.2 | customers | not run | | |
++| DevExpress | gpt-6.3-astra | invoice | 179-206 | 117,000-142,000 | 0 of 3: all amounts right, but the invoices run on over 14 to 18 pages instead of 20 |
++| DevExpress | gpt-6.3-astra | customers | 148-171 | 91,000-120,000 | 3 of 3 |
++
++## Our three wrong reports
++
++- Two had a total at the wrong level, without a warning: an "order total" per customer, and invoice totals per order. Check the totals of a new report.
++- One printed product ids instead of names. The report came with a warning.
++
++The gpt-5.2 rows were measured with a slightly shorter prompt, before the last changes of RPT-022.
++
++## Details
++
++- gpt-6 models refuse tool calls on the Chat Completions API. DevExpress needs tool calls, so those runs use the Responses API. Our pipeline uses no tools.
++- The DevExpress invoices run on because the page break sits in the footer of the nested report with `AfterBandExceptLastEntry`, and that footer prints once per invoice, so it is always the last entry.
++- The first benchmark round, before RPT-018 and RPT-023, had our invoice report at 0 of 4. Those two fixes made the difference, not the model.
+diff --git a/README.md b/README.md
+index edb7171..ebce52e 100644
+--- a/README.md
++++ b/README.md
+@@ -4,9 +4,9 @@ AI-powered report designer on DevExpress XtraReports 26.2, in two hosts — a **
+ desktop designer** and a **Blazor web designer** — sharing one engine. Reports are generated
+ and modified from natural-language prompts against a Northwind-style PostgreSQL data model
+ through an **own provider-agnostic AI pipeline** (any model via LLMTornado; ~4s per
+-generation, ~2s per modification) that handles master-detail correctly. The DevExpress AI CTP
+-integration was evaluated first and abandoned (slow, gpt-5.2-only, unreliable chat — full
+-story in DOCS/DONE.md).
++generation, ~2s per modification) that handles master-detail correctly. DevExpress's own report
++generation was measured again on 26.2: slower, far more tokens, and no correct invoice report
++(`DOCS/RPT-020-benchmark.md`). One DevExpress AI feature is in use: *Fix Issues with AI*.
+ 
+ ## Projects
+ 
+@@ -21,7 +21,7 @@ story in DOCS/DONE.md).
+ - **Own AI pipeline** (Database → AI → *Generate from Prompt*, with a model dropdown) — the LLM
+   fills a small report-spec JSON; the deterministic `ReportSpecTranslator` builds the XtraReport.
+   Provider-agnostic via LLMTornado — proven on gpt-5.4-mini (a model the DX CTP workflow cannot
+-  use) at ~4s per generation vs 2–5 min for the CTP pipeline. Includes:
++  use) at ~4s per generation vs 1–5 min for the DevExpress pipeline. Includes:
+   - `ReflectionSchemaDiscoveryService` — discovers `[AIVisible]`/`[AIDescription]` entities and
+     emits the schema text (tables, columns, enums, FK graph) for the spec prompt;
+   - `SchemaSqlDataSourceFactory` — builds the matching `SqlDataSource` (query per table +
+@@ -31,9 +31,9 @@ story in DOCS/DONE.md).
+   - `ReportSpecTranslator` — spec→layout translation encoding the band shapes proven against
+     DX-generated layouts, plus deterministic chain repair (BFS over the relation graph fixes
+     under-/over-qualified and wrong-direction field paths the LLM emits);
+-  - **validation + cheap retries** — up to 3 fresh rolls, best result wins; a malformed or
+-    throwing roll counts as a miss and never discards an earlier good one; remaining issues
+-    are shown as a warning.
++  - **validation + cheap retries** — up to 3 rolls, best result wins; each next roll is told
++    what was wrong with the last one; a malformed or throwing roll counts as a miss and never
++    discards an earlier good one; remaining issues are shown as a warning.
+   - `poc/translator-check.cs` — offline self-check of the translator and validator (no LLM, no
+     database): `dotnet run poc/translator-check.cs` from the repo root. `poc/store-check.cs`
+     checks the report store against the dev database.
+@@ -49,6 +49,11 @@ story in DOCS/DONE.md).
+   generating under an existing name is refused, predefined XAF rows are never overwritten, and
+   names containing `/` or `\` are rejected up front (they double as web designer URLs). Saved
+   layouts store the connection *name only* and credentials are restored on load.
++- **Fix Issues with AI** — in the designer's error list (Report Design Analyzer), both hosts.
++  DevExpress's feature, on the default model: it proposes a repair per error, for example a
++  misspelled field, and you approve each change. It sends error texts, field names and
++  expressions, no rows. It needs a model that accepts tool calls on the Chat Completions API,
++  so not gpt-6. An applied fix counts as a hand edit for Modify via AI.
+ - Full DevExpress Report Designer ribbon UI (WinForms).
+ - **Web designer** — the same pipeline + the browser Report Designer (`DxReportDesigner`).
+   The home page (DevExpress Blazor) lists every report with search, an `AI` badge for
+@@ -115,6 +120,10 @@ story in DOCS/DONE.md).
+ - A report can have one filter and one value to choose when it opens ("orders of a country I
+   pick"). Both work on the report's main table only, and an enum shows its number in the pick
+   list. The database applies them to that table; related tables are still loaded whole.
++- Check the totals of a new report: gpt-5.4-mini put a total at the wrong level in 2 of 60
++  benchmark runs, and no check can see that.
++- Reports saved before RPT-021 hold no result schema, so the designer's error list shows errors
++  on correct fields. Generate or modify the report again before using *Fix Issues with AI*.
+ - Keep prompts free of data semantics that contradict the schema (e.g. discount formulas) —
+   newer models refuse on contradictions, older ones silently pick a side.
+ - Web host: no authentication; Windows hosting only for now (report rendering uses
+diff --git a/TODO.md b/TODO.md
+index e817f5e..dc2afd4 100644
+--- a/TODO.md
++++ b/TODO.md
+@@ -1,10 +1,8 @@
+ # TODO
+ 
+-**Status: ACTIVE (2026-09-09).** The own provider-agnostic AI pipeline is merged to master
+-(Generate + Modify via AI, any model, ~4s; DX AI CTP fully removed — RPT-007..009 in DONE.md).
+-The Blazor/Web variant (RPT-005) is merged; UI refinement deferred (RPT-010). The Codex code
+-review round (RPT-011..016) is merged; the web UI refinement (RPT-010, concept in
+-`DOCS/RPT-010-concept.md`) is on branch `rpt-010-web-ui` — see DONE.md.
++**Status: ACTIVE (2026-12-19).** The own AI pipeline (Generate + Modify via AI, both hosts) is the
++product. DevExpress's generation was measured again on 26.2 and stays out
++(`DOCS/RPT-020-benchmark.md`). Open work is on the board.
+ The parking note below is historical (abandoned DX-CTP path).
+ 
+ **Old status: PARKED (2026-07-19).** The exploration succeeded — the full pipeline works and is
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportSpecTranslator.cs b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportSpecTranslator.cs
+index df15593..05c4d4a 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportSpecTranslator.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportSpecTranslator.cs
+@@ -4,6 +4,8 @@ using System.Text.Json;
+ using System.Text.RegularExpressions;
+ using DevExpress.Data.Filtering;
+ using DevExpress.DataAccess.ConnectionParameters;
++using DevExpress.DataAccess.Sql;
++using DevExpress.XtraReports.Parameters;
+ using DevExpress.XtraReports.UI;
+ 
+ namespace XafAIReportDesigner.Module.Services
+@@ -46,7 +48,7 @@ JSON shape:
+     }
+   ],
+   "totals": [ {"label": string, "per": string|null, "expression": string, "format": string|null} ]   // "per": the rows that each get their own total, see the rule below
+-  "omitted": [string]                // EVERY part of the request this spec cannot deliver, in the user's language, e.g. "sorting by date". [] when everything is in. Never drop a requested part silently
++  "omitted": [string]                // what the user ASKED FOR and will not find in the printed report, each in a few words of the user's language. Usually []. Never drop a requested part silently, never list something the user did not ask for, no remarks on how you built it
+ }
+ 
+ What a spec cannot do (list such requests in omitted): sorting, grouping, subtotals per period, filtering the rows of a level or filtering on related views, charts, data that is not in the schema below.
+@@ -113,12 +115,22 @@ Expression rules (DevExpress criteria language):
+             var sb = new System.Text.StringBuilder();
+             sb.Append(report.DataMember).Append('|').Append(report.FilterString).Append('|');
+             // Only when present: reports from before RPT-022 have neither and keep their fingerprint.
+-            if (SchemaSqlDataSourceFactory.MasterQuery(report)?.FilterString is { Length: > 0 } filter)
+-                sb.Append("filter:").Append(filter).Append('|');
+-            foreach (var parameter in report.Parameters)
+-                sb.Append("parameter:").Append(parameter.Name).Append(':').Append(parameter.Description).Append('|');
++            foreach (var query in (report.DataSource as SqlDataSource)?.Queries.OfType<SelectQuery>() ?? [])
++                if (!string.IsNullOrEmpty(query.FilterString))
++                    sb.Append("filter:").Append(query.Name).Append(':').Append(query.FilterString).Append('|');
++            foreach (var p in report.Parameters)
++            {
++                sb.Append(FormattableString.Invariant($"parameter:{p.Name}:{p.Description}:{p.Type}:{p.Value}:{p.Visible}:{p.MultiValue}:{p.AllowNull}:"));
++                if (p.ValueSourceSettings is DynamicListLookUpSettings list)
++                    sb.Append(FormattableString.Invariant($"{list.DataMember}:{list.ValueMember}:{list.DisplayMember}:{list.FilterString}"));
++                else
++                    sb.Append(p.ValueSourceSettings?.GetType().Name);
++                sb.Append('|');
++            }
+             foreach (var control in report.AllControls<XRControl>())
+             {
++                // The web designer adds these on every save; what someone puts in them still counts.
++                if (control is TopMarginBand or BottomMarginBand) continue;
+                 var b = control.BoundsF;
+                 sb.Append(control.GetType().Name).Append(':')
+                   .Append(FormattableString.Invariant($"{b.X},{b.Y},{b.Width},{b.Height}"))
+@@ -438,7 +450,10 @@ Expression rules (DevExpress criteria language):
+         {
+             if (string.IsNullOrWhiteSpace(total.Per)) return spec.Levels.Count - 2;
+             if (total.Per == spec.MasterView) return -1;
+-            var owner = levels.FindIndex(l => l.Level.Relation == total.Per);
++            // Models also write the view ("Orders") for the relation that lists it ("CustomersOrders").
++            var owner = levels.FindIndex(l => l.Level.Relation == total.Per || l.Entity == total.Per);
++            // One level: whatever "per" says, only the master row can own the total.
++            if (owner == 0 && levels.Count == 1) return -1;
+             // Guessing would print a wrong total without a warning; the pipeline rolls again instead.
+             if (owner < 0 || owner == levels.Count - 1) throw new InvalidOperationException(
+                 $"Total '{total.Label}': \"per\" is '{total.Per}', which is neither the master view nor a level above the innermost one.");
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/SpecPipeline.cs b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/SpecPipeline.cs
+index dcc083b..0a2e1cf 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/SpecPipeline.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/SpecPipeline.cs
+@@ -1,5 +1,6 @@
+ #nullable enable
+ using DevExpress.DataAccess.ConnectionParameters;
++using DevExpress.DataAccess.Sql;
+ using DevExpress.XtraReports.UI;
+ using Microsoft.Extensions.AI;
+ 
+@@ -23,7 +24,7 @@ namespace XafAIReportDesigner.Module.Services
+             XtraReport? best = null;
+             ReportSpec? bestSpec = null;
+             IReadOnlyList<string>? bestIssues = null;
+-            var parseFailed = false;
++            string? feedback = null; // what was wrong with the last roll, for the next one
+             Exception? lastError = null;
+             for (int attempt = 1; attempt <= 3; attempt++)
+             {
+@@ -36,16 +37,19 @@ namespace XafAIReportDesigner.Module.Services
+                     var response = await chatClient.GetResponseAsync(new List<ChatMessage>
+                     {
+                         new(ChatRole.System, systemPrompt),
+-                        new(ChatRole.User, userPrompt + (parseFailed
+-                            ? "\n\nYour previous response was not valid JSON for the required shape. Output ONLY the JSON object."
+-                            : "")),
++                        new(ChatRole.User, userPrompt + feedback),
+                     });
+                     var spec = ReportSpecTranslator.ParseSpec(response.Text);
+-                    if (spec == null) { parseFailed = true; continue; }
++                    if (spec == null)
++                    {
++                        feedback = "\n\nYour previous response was not valid JSON for the required shape. Output ONLY the JSON object.";
++                        continue;
++                    }
+ 
+                     setStatus?.Invoke($"Attempt {attempt}: translating spec…");
+                     report = ReportSpecTranslator.BuildReport(spec, schema, connectionName, connectionParameters);
+                     var issues = SchemaSqlDataSourceFactory.ValidateBindings(report, schema);
++                    feedback = "\n\nYour previous spec for this request had these problems, avoid them:\n- " + string.Join("\n- ", issues);
+                     if (bestIssues == null || issues.Count < bestIssues.Count)
+                     {
+                         best?.Dispose();
+@@ -64,6 +68,8 @@ namespace XafAIReportDesigner.Module.Services
+                 {
+                     report?.Dispose();
+                     lastError = ex;
++                    if (ex is InvalidOperationException) // the translator refused the spec
++                        feedback = "\n\nYour previous spec for this request was refused, avoid this: " + ex.Message;
+                     setStatus?.Invoke($"Attempt {attempt} failed: {ex.Message}");
+                 }
+             }
+@@ -77,6 +83,12 @@ namespace XafAIReportDesigner.Module.Services
+ 
+             var specJson = System.Text.Json.JsonSerializer.Serialize(bestSpec);
+             ReportSpecTranslator.AttachSpec(best, specJson, promptToEmbed);
++
++            // The designers check bindings against the result schema in the layout. Without it every
++            // correct binding shows as an error, which "Fix Issues with AI" then works on (RPT-021).
++            // The report prints without it, so a database that is down does not fail the generation.
++            try { await Task.Run(((SqlDataSource)best.DataSource).RebuildResultSchema); }
++            catch (Exception ex) { setStatus?.Invoke($"Reading the result schema failed: {ex.Message}"); }
+             return new SpecPipelineResult(best, specJson, bestIssues, bestSpec.Omitted);
+         }
+     }
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/AIReportDesignerForm.cs b/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/AIReportDesignerForm.cs
+index fae4f5e..c1d5f7e 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/AIReportDesignerForm.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/AIReportDesignerForm.cs
+@@ -1,9 +1,12 @@
+ using System.IO;
+ using System.Text;
++using DevExpress.AIIntegration;
++using DevExpress.AIIntegration.WinForms.Reporting;
+ using DevExpress.DataAccess.ConnectionParameters;
+ using DevExpress.DataAccess.Sql;
+ using DevExpress.DataAccess.Wizard.Model;
+ using DevExpress.DataAccess.Wizard.Services;
++using DevExpress.Utils.Behaviors;
+ using DevExpress.XtraBars;
+ using DevExpress.XtraBars.Ribbon;
+ using DevExpress.XtraReports.UI;
+@@ -31,6 +34,7 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
+     private readonly ReflectionSchemaDiscoveryService _schemaService;
+     private readonly string _apiKey;
+     private readonly string _defaultGenerateModel;
++    private readonly BehaviorManager _behaviors = new();
+     private BarEditItem? _modelItem;
+ 
+     public AIReportDesignerForm(string connectionString, ReflectionSchemaDiscoveryService schemaService,
+@@ -63,6 +67,10 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
+             mdiController.AddService(typeof(IConnectionStorageService), connectionService);
+             mdiController.RemoveService(typeof(IConnectionProviderService));
+             mdiController.AddService(typeof(IConnectionProviderService), connectionService);
++
++            // "Fix Issues with AI" in the error list (RPT-021); see the web host's Program.cs.
++            AIExtensionsContainerDesktop.Default.RegisterChatClient(CreateChatClient(_defaultGenerateModel));
++            _behaviors.Attach<ReportDesignTroubleshooterBehavior>(mdiController);
+         }
+ 
+         AddDatabaseMenuItems();
+@@ -198,11 +206,7 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
+ 
+         try
+         {
+-            var api = new TornadoApi(new List<ProviderAuthentication>
+-            {
+-                new ProviderAuthentication(LLmProviders.OpenAi, _apiKey),
+-            });
+-            IChatClient chatClient = api.AsChatClient(model);
++            var chatClient = CreateChatClient(model);
+ 
+             var result = await SpecPipeline.RollBestAsync(chatClient, _schemaService.Schema,
+                 systemPrompt, userPrompt, promptToEmbed,
+@@ -241,6 +245,9 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
+         }
+     }
+ 
++    private IChatClient CreateChatClient(string model) =>
++        new TornadoApi([new ProviderAuthentication(LLmProviders.OpenAi, _apiKey)]).AsChatClient(model);
++
+     private string? PromptForText(string title, string caption)
+     {
+         using var dialog = new Form
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/XafAIReportDesigner.ReportDesigner.csproj b/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/XafAIReportDesigner.ReportDesigner.csproj
+index c9dea98..072c0b7 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/XafAIReportDesigner.ReportDesigner.csproj
++++ b/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/XafAIReportDesigner.ReportDesigner.csproj
+@@ -10,6 +10,7 @@
+ 
+   <ItemGroup>
+     <PackageReference Include="DevExpress.Win.Design" Version="26.2.3" />
++    <PackageReference Include="DevExpress.AIIntegration.WinForms.Reporting" Version="26.2.3" />
+     <PackageReference Include="LlmTornado" Version="*" />
+     <PackageReference Include="LlmTornado.Microsoft.Extensions.AI" Version="*" />
+     <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="10.*" />
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Web/Program.cs b/XafAIReportDesigner/XafAIReportDesigner.Web/Program.cs
+index f310036..feed3f6 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Web/Program.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Web/Program.cs
+@@ -1,7 +1,9 @@
+ using DevExpress.Blazor;
++using DevExpress.AspNetCore.Reporting;
+ using DevExpress.Blazor.Reporting;
+ using DevExpress.DataAccess;
+ using DevExpress.XtraReports.Web.Extensions;
++using Microsoft.Extensions.AI;
+ using XafAIReportDesigner.Module.Services;
+ using XafAIReportDesigner.Web.Components;
+ using XafAIReportDesigner.Web.Services;
+@@ -44,6 +46,12 @@ builder.Services.AddSingleton(sp => new AIReportService(
+ builder.Services.AddSingleton(sp => new ReportDataV2Store(connectionString));
+ builder.Services.AddScoped<UiState>(); // per-circuit: the model picked in the top bar
+ 
++// "Fix Issues with AI" in the designer's error list (RPT-021). The user approves every change.
++// It sends the error, field names and expressions, no rows. It calls tools, which gpt-6 models
++// refuse on the Chat Completions API that LLMTornado uses here.
++builder.Services.AddSingleton<IChatClient>(sp => sp.GetRequiredService<AIReportService>().CreateChatClient());
++builder.Services.AddDevExpressAI(ai => ai.AddWebReportingAIIntegration(r => r.AddReportDesignTroubleshooter()));
++
+ var app = builder.Build();
+ 
+ app.UseStaticFiles();
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Web/Services/AIReportService.cs b/XafAIReportDesigner/XafAIReportDesigner.Web/Services/AIReportService.cs
+index a26fcac..5511e94 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Web/Services/AIReportService.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Web/Services/AIReportService.cs
+@@ -74,14 +74,13 @@ public sealed class AIReportService(
+         return note != null && result.Success ? result with { Message = note } : result;
+     }
+ 
++    public IChatClient CreateChatClient(string? model = null) =>
++        new TornadoApi([new ProviderAuthentication(LLmProviders.OpenAi, apiKey)]).AsChatClient(model ?? defaultModel);
++
+     private async Task<AIReportResult> RunAsync(string systemPrompt, string userPrompt, string promptToEmbed,
+         string model, Func<XtraReport, string> persist, Action<string>? setStatus)
+     {
+-        var api = new TornadoApi(new List<ProviderAuthentication>
+-        {
+-            new ProviderAuthentication(LLmProviders.OpenAi, apiKey),
+-        });
+-        IChatClient chatClient = api.AsChatClient(model);
++        var chatClient = CreateChatClient(model);
+ 
+         var b = new NpgsqlConnectionStringBuilder(connectionString);
+         var result = await SpecPipeline.RollBestAsync(chatClient, schemaService.Schema,
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Web/XafAIReportDesigner.Web.csproj b/XafAIReportDesigner/XafAIReportDesigner.Web/XafAIReportDesigner.Web.csproj
+index e23dce0..93ada97 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Web/XafAIReportDesigner.Web.csproj
++++ b/XafAIReportDesigner/XafAIReportDesigner.Web/XafAIReportDesigner.Web.csproj
+@@ -10,6 +10,7 @@
+     <PackageReference Include="DevExpress.Blazor" Version="26.2.3" />
+     <PackageReference Include="DevExpress.Blazor.Reporting.JSBasedControls" Version="26.2.3" />
+     <PackageReference Include="DevExpress.AspNetCore.Reporting" Version="26.2.3" />
++    <PackageReference Include="DevExpress.AIIntegration.AspNetCore.Reporting" Version="26.2.3" />
+     <PackageReference Include="LlmTornado" Version="*" />
+     <PackageReference Include="LlmTornado.Microsoft.Extensions.AI" Version="*" />
+   </ItemGroup>
+diff --git a/poc/translator-check.cs b/poc/translator-check.cs
+index f062e4a..0967a95 100644
+--- a/poc/translator-check.cs
++++ b/poc/translator-check.cs
+@@ -180,6 +180,18 @@ Assert(pickedFilter == "[Orders.ShipCity] <> 'x.[y]' And [Orders.Freight] > 5 An
+ Assert(Issues(picked with { Filter = "[OrdersCustomers].[Country] = 'Germany'" }).Any(i => i.StartsWith("filter:")), "a filter on a related view is reported", []);
+ Assert(Issues(picked with { Filter = "[OrdersOrderItems].Count() > 1" }).Any(i => i.StartsWith("filter:")), "a filter with an aggregate is reported", []);
+ Fails(picked with { Filter = "[Freight] >" }, "does not parse");
++Assert(Issues(picked with { Totals = [new TotalSpec("T", "Sum([Quantity])", null, "OrdersOrderItems")] }).Count == 0, "one level: a total per that level is per master row", []);
++ReportSpec Per(string per) => new("P", "Customers", true, [], [new LevelSpec("CustomersOrders", [], []), new LevelSpec("OrdersOrderItems", [], [new ColumnSpec("[Quantity]", "q", null, true)])],
++    [new TotalSpec("T", "Sum([Quantity])", null, per)]);
++string Layout(ReportSpec s)
++{
++    using var ms = new MemoryStream();
++    ReportSpecTranslator.BuildReport(s, schema, "X", conn).SaveLayoutToXml(ms);
++    return System.Text.RegularExpressions.Regex.Replace(System.Text.Encoding.UTF8.GetString(ms.ToArray()), "Base64=\"[^\"]*\"", "");
++}
++Assert(Layout(Per("Orders")) == Layout(Per("CustomersOrders")) && Layout(Per("Orders")) != Layout(Per("Customers")), "a total per view name is a total per the relation that lists it", []);
++Fails(Per("OrdersOrderItems"), "\"per\"");
++Fails(Per("OrderItems"), "\"per\"");
+ Fails(picked with { Parameter = new ParameterSpec("Nope", null) }, "'Nope'");
+ Assert(((DevExpress.DataAccess.Sql.SqlDataSource)ReportSpecTranslator.BuildReport(parentRow, schema, "X", conn).DataSource).Queries.Count == schema.Entities.Count,
+     "a parent-row path keeps every view", []);
+@@ -195,6 +207,28 @@ using (var ms = new MemoryStream())
+     SchemaSqlDataSourceFactory.MasterQuery(again).FilterString = "[Orders.Freight] > 6";
+     Assert(ReportSpecTranslator.HasManualEdits(again), "a changed query filter is a manual edit", []);
+ }
++foreach (var column in new[] { "OrderDate", "Freight", "Status", "ShipCity" })
++{
++    ParameterEdit(column, "nothing", false, p => { });
++    ParameterEdit(column, "margin bands of the web designer", false, p => { p.Report.Bands.Add(new TopMarginBand()); p.Report.Bands.Add(new BottomMarginBand()); });
++    ParameterEdit(column, "a label in the margin", true, p => { p.Report.Bands.Add(new TopMarginBand()); p.Report.Bands[BandKind.TopMargin].Controls.Add(new XRLabel { Text = "x" }); });
++    ParameterEdit(column, "its type", true, p => p.P.Type = typeof(Guid));
++    ParameterEdit(column, "its value list", true, p => ((DevExpress.XtraReports.Parameters.DynamicListLookUpSettings)p.P.ValueSourceSettings).ValueMember = "Other");
++    ParameterEdit(column, "no value list", true, p => p.P.ValueSourceSettings = null);
++    ParameterEdit(column, "hidden", true, p => p.P.Visible = false);
++}
++void ParameterEdit(string column, string what, bool edited, Action<(DevExpress.XtraReports.Parameters.Parameter P, XtraReport Report)> edit)
++{
++    var report = ReportSpecTranslator.BuildReport(picked with { Parameter = new ParameterSpec(column, null) }, schema, "X", conn);
++    ReportSpecTranslator.AttachSpec(report, "{}", "p");
++    using var saved = new MemoryStream();
++    report.SaveLayoutToXml(saved);
++    saved.Position = 0;
++    var loaded = new XtraReport();
++    loaded.LoadLayoutFromXml(saved);
++    edit((loaded.Parameters[0], loaded));
++    Assert(ReportSpecTranslator.HasManualEdits(loaded) == edited, $"parameter {column}, changed: {what}", []);
++}
+ var chatty = ReportSpecTranslator.ParseSpec("""Here it is: ```json {"masterView":"Orders","filter":" ","omitted":["sorting",""]} ``` Enjoy.""");
+ Assert(chatty is { MasterView: "Orders", Filter: null, Omitted: ["sorting"] }, "ParseSpec ignores text around the JSON and empty entries", []);
+ 

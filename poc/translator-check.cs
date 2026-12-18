@@ -190,6 +190,10 @@ string Layout(ReportSpec s)
     return System.Text.RegularExpressions.Regex.Replace(System.Text.Encoding.UTF8.GetString(ms.ToArray()), "Base64=\"[^\"]*\"", "");
 }
 Assert(Layout(Per("Orders")) == Layout(Per("CustomersOrders")) && Layout(Per("Orders")) != Layout(Per("Customers")), "a total per view name is a total per the relation that lists it", []);
+Assert(Issues(Per("CustomersOrders")).Any(i => i.Contains("totals per CustomersOrders")), "a total per a row that prints nothing is reported", Issues(Per("CustomersOrders")));
+Assert(Issues(Per("Customers")).Count == 0, "a total per master row over a level that prints nothing is fine", Issues(Per("Customers")));
+Assert(Issues(Per("CustomersOrders") with { Levels = [new LevelSpec("CustomersOrders", [new FieldSpec("[OrderDate]", "d", null)], []), Per("").Levels[1]] }).Count == 0,
+    "a total per a row that prints its date is fine", []);
 Fails(Per("OrdersOrderItems"), "\"per\"");
 Fails(Per("OrderItems"), "\"per\"");
 Fails(picked with { Parameter = new ParameterSpec("Nope", null) }, "'Nope'");

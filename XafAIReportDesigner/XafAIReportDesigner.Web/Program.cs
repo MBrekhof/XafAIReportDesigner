@@ -49,7 +49,7 @@ builder.Services.AddScoped<UiState>(); // per-circuit: the model picked in the t
 // "Fix Issues with AI" in the designer's error list (RPT-021). The user approves every change.
 // It sends the error, field names and expressions, no rows. It calls tools, which gpt-6 models
 // refuse on the Chat Completions API that LLMTornado uses here.
-builder.Services.AddSingleton<IChatClient>(sp => sp.GetRequiredService<AIReportService>().CreateChatClient());
+builder.Services.AddScoped<IChatClient>(sp => sp.GetRequiredService<AIReportService>().CreateChatClient());
 builder.Services.AddDevExpressAI(ai => ai.AddWebReportingAIIntegration(r => r.AddReportDesignTroubleshooter()));
 
 var app = builder.Build();

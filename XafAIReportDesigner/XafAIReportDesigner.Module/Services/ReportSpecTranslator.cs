@@ -47,8 +47,8 @@ JSON shape:
       "columns": [ {"expression": string, "header": string, "format": string|null, "rightAlign": bool} ]  // table over THIS level's rows; only the innermost level's columns are rendered
     }
   ],
-  "totals": [ {"label": string, "per": string|null, "expression": string, "format": string|null} ]   // "per": the rows that each get their own total, see the rule below
-  "omitted": [string]                // what the user ASKED FOR and will not find in the printed report, each in a few words of the user's language. Usually []. Never drop a requested part silently, never list something the user did not ask for, no remarks on how you built it
+  "totals": [ {"label": string, "per": string|null, "expression": string, "format": string|null} ]   // "per": the VIEW whose rows each get their own total, see the rule below
+  "omitted": [string]                // what the user ASKED FOR and will not find in the printed report, each quoted from the request in the user's own words. Usually []. Never drop a requested part silently, never list something the user did not ask for, no remarks on how you built it
 }
 
 What a spec cannot do (list such requests in omitted): sorting, grouping, subtotals per period, filtering the rows of a level or filtering on related views, charts, data that is not in the schema below.
@@ -59,7 +59,7 @@ Expression rules (DevExpress criteria language):
 - A one-to-many relation in a column prints only the FIRST related row. Add a level for it instead.
 - Computed columns may use + - * / and parentheses, e.g. [Quantity] * [UnitPrice] * (1 - [Discount] / 100).
 - totals use aggregates over the innermost level's rows: Sum(expr), Count(), Avg(expr); literals allowed, e.g. Sum(...) * 0.21.
-- "per" of a total names what it is a total OF, not where the report starts: an order total has the relation that lists the orders (e.g. "InvoicesOrders"), an invoice total has the masterView "Invoices" and covers the innermost rows of ALL its orders. Never the innermost relation. Null without levels.
+- "per" of a total answers "one total for each what?" in the user's words, as a view name: "at the bottom of each invoice: subtotal" and "invoice total" are "Invoices", also when the items sit under the invoice's orders (the total then covers ALL its orders); "order total" is "Orders". Never the innermost view. Null without levels.
 - A plain list (one row per record, no details) has "levels": [] and "pagePerMasterRow": false: masterFields are the columns of one table, with "label" as the column header, and totals cover the whole list.
 - Use ONLY columns and relation names that exist in the schema below. Never invent fields.
 - Never show raw ID/uuid columns. Do not repeat the same information in masterFields and headerFields.

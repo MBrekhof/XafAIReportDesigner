@@ -36,7 +36,8 @@ generation was measured again on 26.2: slower, far more tokens, and no correct i
     discards an earlier good one; remaining issues are shown as a warning.
   - `poc/translator-check.cs` — offline self-check of the translator and validator (no LLM, no
     database): `dotnet run poc/translator-check.cs` from the repo root. `poc/store-check.cs`
-    checks the report store against the dev database.
+    checks the report store against the dev database. `poc/prompt-check.cs` runs prompts with a
+    real model; use it after a change of the system prompt.
 - **Modify via AI** (same ribbon group) — spec-level modification for own-pipeline reports: the
   spec JSON travels inside the layout (`XtraReport.Extensions`), the LLM edits the spec, the
   translator rebuilds. Structural edits ("move quantity to the first column") are array edits —
@@ -120,8 +121,8 @@ generation was measured again on 26.2: slower, far more tokens, and no correct i
 - A report can have one filter and one value to choose when it opens ("orders of a country I
   pick"). Both work on the report's main table only, and an enum shows its number in the pick
   list. The database applies them to that table; related tables are still loaded whole.
-- Check the totals of a new report: gpt-5.4-mini put a total at the wrong level in 2 of 60
-  benchmark runs, and no check can see that.
+- Check the totals of a new report: gpt-5.4-mini can put a total at the wrong level (per order
+  instead of per invoice; 1 of 48 test runs), and not every such case gives a warning.
 - Reports saved before RPT-021 hold no result schema, so the designer's error list shows errors
   on correct fields. Generate or modify the report again before using *Fix Issues with AI*.
 - Keep prompts free of data semantics that contradict the schema (e.g. discount formulas) —

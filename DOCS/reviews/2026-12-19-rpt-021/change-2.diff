@@ -1,0 +1,175 @@
+diff --git a/CLAUDE.md b/CLAUDE.md
+index 8538ae3..3700e51 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -76,6 +76,9 @@ There is no formal test suite.
+ - The own pipeline has no model restriction (default gpt-5.4-mini, `OpenAI:GenerateModel`).
+   Historical: the removed DX CTP workflow ran ONLY on gpt-5.2 at Temperature 1 — if the DX AI
+   integration is ever revisited, start from the DONE.md recipes, not from scratch.
++- ANY edit of `SpecInstructions` can shift unrelated output: one reworded comment moved 12 of 15
++  invoice totals to the orders. Run `poc/prompt-check.cs -- 8` and `poc/dx-benchmark.cs` (ours,
++  both reports, 10+ runs) after every edit. Naming a language in the prompt makes the model use one.
+ - `SpecPipeline` stores the result schema in the layout (`RebuildResultSchema`). Without it the
+   designers flag every correct binding, and "Fix Issues with AI" works on those (RPT-021).
+ - "Fix Issues with AI" calls tools; gpt-6 models refuse those on Chat Completions, which LLMTornado
+diff --git a/DOCS/RPT-020-benchmark.md b/DOCS/RPT-020-benchmark.md
+index 107c1f1..41291c8 100644
+--- a/DOCS/RPT-020-benchmark.md
++++ b/DOCS/RPT-020-benchmark.md
+@@ -1,17 +1,17 @@
+ # RPT-020: DevExpress report generation against our pipeline
+ 
+-**Conclusion: keep our own pipeline.** It is about 20 times faster on the same model, uses about 35 times fewer tokens, and is the only one that delivered a correct invoice report. DevExpress needs its largest supported model to get the amounts right. What DevExpress does better is the look: with gpt-6.3-astra its invoice is the nicer document.
++**Conclusion: keep our own pipeline.** It is about 20 times faster on the same model, uses about 35 times fewer tokens, and is the only one that delivered a correct invoice report. DevExpress needed gpt-6.3-astra to get the amounts right. What DevExpress does better is the look: with gpt-6.3-astra its invoice is the nicer document.
+ 
+ Measured on 2026-12-18 and 19 with `poc/dx-benchmark.cs`: DevExpress 26.2.3, temperature 1, and the same prompt, schema, database and model for both pipelines. "Correct" means every item row, line total and total in the PDF matches the database, and every invoice or customer starts on its own page.
+ 
+ | Pipeline | Model | Report | Seconds | Tokens | Correct |
+ |---|---|---|---|---|---|
+-| Ours | gpt-5.4-mini | invoice | 2-6 | 3,200-6,700 | 29 of 30 |
+-| Ours | gpt-5.4-mini | customers | 2-6 | 3,000-9,300 | 28 of 30 |
+-| Ours | gpt-5.2 | invoice | 8-9 | about 3,000 | 3 of 3 |
+-| Ours | gpt-5.2 | customers | 6-7 | about 2,900 | 3 of 3 |
+-| Ours | gpt-6.3-astra | invoice | 9-10 | about 3,400 | 3 of 3 |
+-| Ours | gpt-6.3-astra | customers | 7 | about 3,200 | 3 of 3 |
++| Ours | gpt-5.4-mini | invoice | 2-8 | 3,100-10,200 | 29 of 30 |
++| Ours | gpt-5.4-mini | customers | 2-5 | 3,000-6,300 | 30 of 30 |
++| Ours | gpt-5.2 | invoice | 7-8 | about 3,400 | 3 of 3 |
++| Ours | gpt-5.2 | customers | 5-6 | about 3,200 | 3 of 3 |
++| Ours | gpt-6.3-astra | invoice | 9-10 | about 3,300 | 3 of 3 |
++| Ours | gpt-6.3-astra | customers | 7-8 | about 3,200 | 3 of 3 |
+ | DevExpress | gpt-5.4-mini | invoice | 43-95 | 93,000-256,000 | 0 of 3: one empty report, two with a third of the items |
+ | DevExpress | gpt-5.4-mini | customers | 58-81 | 129,000-225,000 | 0 of 3: the preview fails with "Invalid data member" |
+ | DevExpress | gpt-5.2 | invoice | 182-281 | 161,000-177,000 | 0 of 3: all items, no invoice totals |
+@@ -19,12 +19,18 @@ Measured on 2026-12-18 and 19 with `poc/dx-benchmark.cs`: DevExpress 26.2.3, tem
+ | DevExpress | gpt-6.3-astra | invoice | 179-206 | 117,000-142,000 | 0 of 3: all amounts right, but the invoices run on over 14 to 18 pages instead of 20 |
+ | DevExpress | gpt-6.3-astra | customers | 148-171 | 91,000-120,000 | 3 of 3 |
+ 
+-## Our three wrong reports
++The one wrong report printed product ids instead of names and came with a warning.
+ 
+-- Two had a total at the wrong level, without a warning: an "order total" per customer, and invoice totals per order. Check the totals of a new report.
+-- One printed product ids instead of names. The report came with a warning.
++## The risk in our pipeline: totals at the wrong level
+ 
+-The gpt-5.2 rows were measured with a slightly shorter prompt, before the last changes of RPT-022.
++The benchmark also showed how much the model depends on the exact text of our system prompt. A new wording of one unrelated line made gpt-5.4-mini print the invoice totals per order in 12 of 15 runs, with no warning. Other prompts already failed before that: on six prompts that resemble no example in the system prompt (`poc/prompt-check.cs`), a total for the main record was right in 1 of 24 runs.
++
++Two changes fixed this:
++
++- `per` of a total is now the name of a view, taken from the user's words ("one total for each what?"). The same six prompts then gave the right level in 47 of 48 runs.
++- A total for a row that prints nothing about itself is now a validation issue, so the model gets another try and the user a warning.
++
++A total at the wrong level under a row that does print something is still not detected. Run `poc/prompt-check.cs` after every change of the system prompt.
+ 
+ ## Details
+ 
+diff --git a/README.md b/README.md
+index ebce52e..25bd41e 100644
+--- a/README.md
++++ b/README.md
+@@ -36,7 +36,8 @@ generation was measured again on 26.2: slower, far more tokens, and no correct i
+     discards an earlier good one; remaining issues are shown as a warning.
+   - `poc/translator-check.cs` — offline self-check of the translator and validator (no LLM, no
+     database): `dotnet run poc/translator-check.cs` from the repo root. `poc/store-check.cs`
+-    checks the report store against the dev database.
++    checks the report store against the dev database. `poc/prompt-check.cs` runs prompts with a
++    real model; use it after a change of the system prompt.
+ - **Modify via AI** (same ribbon group) — spec-level modification for own-pipeline reports: the
+   spec JSON travels inside the layout (`XtraReport.Extensions`), the LLM edits the spec, the
+   translator rebuilds. Structural edits ("move quantity to the first column") are array edits —
+@@ -120,8 +121,8 @@ generation was measured again on 26.2: slower, far more tokens, and no correct i
+ - A report can have one filter and one value to choose when it opens ("orders of a country I
+   pick"). Both work on the report's main table only, and an enum shows its number in the pick
+   list. The database applies them to that table; related tables are still loaded whole.
+-- Check the totals of a new report: gpt-5.4-mini put a total at the wrong level in 2 of 60
+-  benchmark runs, and no check can see that.
++- Check the totals of a new report: gpt-5.4-mini can put a total at the wrong level (per order
++  instead of per invoice; 1 of 48 test runs), and not every such case gives a warning.
+ - Reports saved before RPT-021 hold no result schema, so the designer's error list shows errors
+   on correct fields. Generate or modify the report again before using *Fix Issues with AI*.
+ - Keep prompts free of data semantics that contradict the schema (e.g. discount formulas) —
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportSpecTranslator.cs b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportSpecTranslator.cs
+index 05c4d4a..4fa1297 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportSpecTranslator.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportSpecTranslator.cs
+@@ -47,8 +47,8 @@ JSON shape:
+       "columns": [ {"expression": string, "header": string, "format": string|null, "rightAlign": bool} ]  // table over THIS level's rows; only the innermost level's columns are rendered
+     }
+   ],
+-  "totals": [ {"label": string, "per": string|null, "expression": string, "format": string|null} ]   // "per": the rows that each get their own total, see the rule below
+-  "omitted": [string]                // what the user ASKED FOR and will not find in the printed report, each in a few words of the user's language. Usually []. Never drop a requested part silently, never list something the user did not ask for, no remarks on how you built it
++  "totals": [ {"label": string, "per": string|null, "expression": string, "format": string|null} ]   // "per": the VIEW whose rows each get their own total, see the rule below
++  "omitted": [string]                // what the user ASKED FOR and will not find in the printed report, each quoted from the request in the user's own words. Usually []. Never drop a requested part silently, never list something the user did not ask for, no remarks on how you built it
+ }
+ 
+ What a spec cannot do (list such requests in omitted): sorting, grouping, subtotals per period, filtering the rows of a level or filtering on related views, charts, data that is not in the schema below.
+@@ -59,7 +59,7 @@ Expression rules (DevExpress criteria language):
+ - A one-to-many relation in a column prints only the FIRST related row. Add a level for it instead.
+ - Computed columns may use + - * / and parentheses, e.g. [Quantity] * [UnitPrice] * (1 - [Discount] / 100).
+ - totals use aggregates over the innermost level's rows: Sum(expr), Count(), Avg(expr); literals allowed, e.g. Sum(...) * 0.21.
+-- "per" of a total names what it is a total OF, not where the report starts: an order total has the relation that lists the orders (e.g. "InvoicesOrders"), an invoice total has the masterView "Invoices" and covers the innermost rows of ALL its orders. Never the innermost relation. Null without levels.
++- "per" of a total answers "one total for each what?" in the user's words, as a view name: "at the bottom of each invoice: subtotal" and "invoice total" are "Invoices", also when the items sit under the invoice's orders (the total then covers ALL its orders); "order total" is "Orders". Never the innermost view. Null without levels.
+ - A plain list (one row per record, no details) has "levels": [] and "pagePerMasterRow": false: masterFields are the columns of one table, with "label" as the column header, and totals cover the whole list.
+ - Use ONLY columns and relation names that exist in the schema below. Never invent fields.
+ - Never show raw ID/uuid columns. Do not repeat the same information in masterFields and headerFields.
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/SchemaSqlDataSourceFactory.cs b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/SchemaSqlDataSourceFactory.cs
+index 449c0ec..c4196fb 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/SchemaSqlDataSourceFactory.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/SchemaSqlDataSourceFactory.cs
+@@ -185,6 +185,14 @@ namespace XafAIReportDesigner.Module.Services
+                     foreach (var binding in band.ExpressionBindings.Cast<ExpressionBinding>())
+                         ValidateExpression(binding.Expression, band.Name, band.Name, bandContext, inTable: false);
+                     ValidateControls(band, band, bandContext);
++
++                    // Totals sit in the footer of the band below the row they are for. Models write such
++                    // a total for an order that prints nothing while they mean the whole invoice.
++                    if (band is DetailReportBand { Parent: DetailReportBand owner } &&
++                        ((DetailReportBand)band).Bands.OfType<GroupFooterBand>().Any(f => f.Controls.Count > 0) &&
++                        owner.Bands.OfType<DetailBand>().All(d => d.Controls.Count == 0))
++                        issues.Add($"The totals per {owner.DataMember.Split('.')[^1]} row have nothing above them that says which row they are for: " +
++                            $"for totals per {report.DataMember} row set \"per\" to \"{report.DataMember}\", otherwise give that level headerFields.");
+                     if (band is DetailReportBand nested)
+                         ValidateBands(nested.Bands, bandContext);
+                 }
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Web/Program.cs b/XafAIReportDesigner/XafAIReportDesigner.Web/Program.cs
+index feed3f6..2df2233 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Web/Program.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Web/Program.cs
+@@ -49,7 +49,7 @@ builder.Services.AddScoped<UiState>(); // per-circuit: the model picked in the t
+ // "Fix Issues with AI" in the designer's error list (RPT-021). The user approves every change.
+ // It sends the error, field names and expressions, no rows. It calls tools, which gpt-6 models
+ // refuse on the Chat Completions API that LLMTornado uses here.
+-builder.Services.AddSingleton<IChatClient>(sp => sp.GetRequiredService<AIReportService>().CreateChatClient());
++builder.Services.AddScoped<IChatClient>(sp => sp.GetRequiredService<AIReportService>().CreateChatClient());
+ builder.Services.AddDevExpressAI(ai => ai.AddWebReportingAIIntegration(r => r.AddReportDesignTroubleshooter()));
+ 
+ var app = builder.Build();
+diff --git a/poc/nesting-check.cs b/poc/nesting-check.cs
+index 2a31121..2c9bd08 100644
+--- a/poc/nesting-check.cs
++++ b/poc/nesting-check.cs
+@@ -82,7 +82,7 @@ Equal(itemsPerInvoice, Count(three, "ITEMROW"), "three levels: every row printed
+ Amounts($"""SELECT sum(p."UnitPrice") {FromProducts}""", three, "SUM", "three levels: sum per invoice");
+ Amounts($"""SELECT avg(p."UnitPrice") {FromProducts}""", three, "AVG", "three levels: average per invoice");
+ 
+-var perOrder = Totals(twoLevels, "InvoicesOrders", ("SUB", $"Sum({Amount})"), ("FRT", "Sum([OrderItemsOrders].[Freight])"));
++var perOrder = Totals([twoLevels[0] with { HeaderFields = [new FieldSpec("[OrderDate]", null, null)] }, twoLevels[1]], "InvoicesOrders", ("SUB", $"Sum({Amount})"), ("FRT", "Sum([OrderItemsOrders].[Freight])"));
+ Amounts($"SELECT sum({SqlAmount}) {FromItems} GROUP BY o.\"ID\"", perOrder, "SUB", "total per order");
+ Amounts("""SELECT "Freight" FROM "Orders" WHERE "InvoiceId" IS NOT NULL""", perOrder, "FRT", "an order's own freight is not multiplied by its items");
+ 
+diff --git a/poc/translator-check.cs b/poc/translator-check.cs
+index 0967a95..7b2621f 100644
+--- a/poc/translator-check.cs
++++ b/poc/translator-check.cs
+@@ -190,6 +190,10 @@ string Layout(ReportSpec s)
+     return System.Text.RegularExpressions.Regex.Replace(System.Text.Encoding.UTF8.GetString(ms.ToArray()), "Base64=\"[^\"]*\"", "");
+ }
+ Assert(Layout(Per("Orders")) == Layout(Per("CustomersOrders")) && Layout(Per("Orders")) != Layout(Per("Customers")), "a total per view name is a total per the relation that lists it", []);
++Assert(Issues(Per("CustomersOrders")).Any(i => i.Contains("totals per CustomersOrders")), "a total per a row that prints nothing is reported", Issues(Per("CustomersOrders")));
++Assert(Issues(Per("Customers")).Count == 0, "a total per master row over a level that prints nothing is fine", Issues(Per("Customers")));
++Assert(Issues(Per("CustomersOrders") with { Levels = [new LevelSpec("CustomersOrders", [new FieldSpec("[OrderDate]", "d", null)], []), Per("").Levels[1]] }).Count == 0,
++    "a total per a row that prints its date is fine", []);
+ Fails(Per("OrdersOrderItems"), "\"per\"");
+ Fails(Per("OrderItems"), "\"per\"");
+ Fails(picked with { Parameter = new ParameterSpec("Nope", null) }, "'Nope'");

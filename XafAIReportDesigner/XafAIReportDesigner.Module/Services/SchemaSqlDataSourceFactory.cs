@@ -185,6 +185,14 @@ namespace XafAIReportDesigner.Module.Services
                     foreach (var binding in band.ExpressionBindings.Cast<ExpressionBinding>())
                         ValidateExpression(binding.Expression, band.Name, band.Name, bandContext, inTable: false);
                     ValidateControls(band, band, bandContext);
+
+                    // Totals sit in the footer of the band below the row they are for. Models write such
+                    // a total for an order that prints nothing while they mean the whole invoice.
+                    if (band is DetailReportBand { Parent: DetailReportBand owner } &&
+                        ((DetailReportBand)band).Bands.OfType<GroupFooterBand>().Any(f => f.Controls.Count > 0) &&
+                        owner.Bands.OfType<DetailBand>().All(d => d.Controls.Count == 0))
+                        issues.Add($"The totals per {owner.DataMember.Split('.')[^1]} row have nothing above them that says which row they are for: " +
+                            $"for totals per {report.DataMember} row set \"per\" to \"{report.DataMember}\", otherwise give that level headerFields.");
                     if (band is DetailReportBand nested)
                         ValidateBands(nested.Bands, bandContext);
                 }
