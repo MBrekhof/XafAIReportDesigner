@@ -5,7 +5,8 @@ using Microsoft.Extensions.AI;
 
 namespace XafAIReportDesigner.Module.Services
 {
-    public record SpecPipelineResult(XtraReport? Report, string? SpecJson, IReadOnlyList<string>? Issues);
+    /// <param name="Omitted">What the model says it could not build of the request: show it, the report looks complete without it.</param>
+    public record SpecPipelineResult(XtraReport? Report, string? SpecJson, IReadOnlyList<string>? Issues, IReadOnlyList<string>? Omitted = null);
 
     /// <summary>
     /// Host-agnostic own-pipeline loop shared by the WinForms and Web designers:
@@ -76,7 +77,7 @@ namespace XafAIReportDesigner.Module.Services
 
             var specJson = System.Text.Json.JsonSerializer.Serialize(bestSpec);
             ReportSpecTranslator.AttachSpec(best, specJson, promptToEmbed);
-            return new SpecPipelineResult(best, specJson, bestIssues);
+            return new SpecPipelineResult(best, specJson, bestIssues, bestSpec.Omitted);
         }
     }
 }

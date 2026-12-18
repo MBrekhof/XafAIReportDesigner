@@ -106,11 +106,15 @@ story in DOCS/DONE.md).
 
 - The own pipeline's spec covers title/master fields/nested levels/columns/totals — the common
   report shapes. Exotic layouts (cross-tabs, charts, side-by-side subreports) are not in the
-  spec yet; extend `ReportSpec` + `ReportSpecTranslator` as needs appear. Only the innermost
+  spec yet; extend `ReportSpec` + `ReportSpecTranslator` as needs appear. The model lists what it
+  had to leave out, and both hosts show that after generating. Only the innermost
   level renders as a table; intermediate levels print their fields once per row. A total says
   which rows it is for (`per`: each invoice, or each order). Only a plain list has totals over the whole report.
 - Modify via AI rebuilds from the spec: designer edits are detected (see Features) but not
   merged back into the spec. Font/colour-only edits are not detected.
+- A report can have one filter and one value to choose when it opens ("orders of a country I
+  pick"). Both work on the report's main table only, and an enum shows its number in the pick
+  list. The database applies them to that table; related tables are still loaded whole.
 - Keep prompts free of data semantics that contradict the schema (e.g. discount formulas) —
   newer models refuse on contradictions, older ones silently pick a side.
 - Web host: no authentication; Windows hosting only for now (report rendering uses

@@ -10,7 +10,8 @@ using XafAIReportDesigner.Module.Services;
 namespace XafAIReportDesigner.Web.Services;
 
 /// <summary>SavedAs is the name the layout landed under (differs from the request when Modify preserved an edited report).</summary>
-public record AIReportResult(bool Success, string Message, IReadOnlyList<string> Issues, string? SavedAs = null);
+public record AIReportResult(bool Success, string Message, IReadOnlyList<string> Issues, string? SavedAs = null,
+    IReadOnlyList<string>? Omitted = null);
 
 /// <summary>Web front for the own pipeline: generate/modify a report and save it to ReportDataV2.</summary>
 public sealed class AIReportService(
@@ -96,7 +97,7 @@ public sealed class AIReportService(
         var issues = result.Issues ?? [];
         return new AIReportResult(true,
             issues.Count == 0 ? $"'{savedAs}' saved." : $"'{savedAs}' saved with {issues.Count} unresolved binding(s).",
-            issues, savedAs);
+            issues, savedAs, result.Omitted);
     }
 
     private static string Persist(ReportDataV2Store store, XtraReport report, string name, bool insert)

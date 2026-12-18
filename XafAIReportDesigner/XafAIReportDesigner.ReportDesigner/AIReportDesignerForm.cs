@@ -221,6 +221,11 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
                     (bestIssues.Count > 12 ? $"\n… and {bestIssues.Count - 12} more" : ""),
                     title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
+            if (result.Omitted is { Count: > 0 } omitted)
+            {
+                MessageBox.Show("Not in the report:\n\n- " + string.Join("\n- ", omitted),
+                    title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
             OpenReport(best);
             return best;
         }

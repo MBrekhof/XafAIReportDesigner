@@ -9,7 +9,10 @@ using DevExpress.XtraReports.UI;
 namespace XafAIReportDesigner.Module.Services
 {
     public record ReportSpec(string Title, string MasterView, bool PagePerMasterRow,
-        List<FieldSpec> MasterFields, List<LevelSpec> Levels, List<TotalSpec> Totals);
+        List<FieldSpec> MasterFields, List<LevelSpec> Levels, List<TotalSpec> Totals,
+        string? Filter = null, ParameterSpec? Parameter = null, List<string>? Omitted = null);
+    /// <summary>One value the user picks when the report opens, compared for equality with a column of the master view.</summary>
+    public record ParameterSpec(string Column, string? Label);
     public record FieldSpec(string Expression, string? Label, string? Format);
     public record LevelSpec(string Relation, List<FieldSpec> HeaderFields, List<ColumnSpec> Columns);
     public record ColumnSpec(string Expression, string Header, string? Format, bool RightAlign);
@@ -31,6 +34,8 @@ JSON shape:
 {
   "title": string,
   "masterView": string,              // the view the report iterates (one page/section per row)
+  "filter": string|null,             // which master rows: a condition on masterView's OWN columns, applied in the database, e.g. "[ShipCountry] = 'Germany' And [OrderDate] >= #2024-01-31#" or "[OrderDate] >= AddDays(LocalDateTimeToday(), -30)". Enum columns compare with their number. Null for all rows
+  "parameter": {"column": string, "label": string} | null,   // ONE value the user picks each time the report opens, compared for equality with this masterView column, e.g. {"column": "Country", "label": "Country"}. Use it instead of a fixed value when the user wants to choose. Combined with filter by And
   "pagePerMasterRow": bool,
   "masterFields": [ {"expression": string, "label": string|null, "format": string|null} ],
   "levels": [                        // nested one-to-many drill-downs, outermost first; one entry per one-to-many step, also for a step that shows nothing itself (Invoices to OrderItems = InvoicesOrders, then OrdersOrderItems)
@@ -41,7 +46,10 @@ JSON shape:
     }
   ],
   "totals": [ {"label": string, "per": string|null, "expression": string, "format": string|null} ]   // "per": the rows that each get their own total, see the rule below
+  "omitted": [string]                // EVERY part of the request this spec cannot deliver, in the user's language, e.g. "sorting by date". [] when everything is in. Never drop a requested part silently
 }
+
+What a spec cannot do (list such requests in omitted): sorting, grouping, subtotals per period, filtering the rows of a level or filtering on related views, charts, data that is not in the schema below.
 
 Expression rules (DevExpress criteria language):
 - masterFields may use ONLY columns of the master view, e.g. [InvoiceNumber], or functions over them: FormatString('{0:d}', [InvoiceDate]).
@@ -104,6 +112,11 @@ Expression rules (DevExpress criteria language):
         {
             var sb = new System.Text.StringBuilder();
             sb.Append(report.DataMember).Append('|').Append(report.FilterString).Append('|');
+            // Only when present: reports from before RPT-022 have neither and keep their fingerprint.
+            if (SchemaSqlDataSourceFactory.MasterQuery(report)?.FilterString is { Length: > 0 } filter)
+                sb.Append("filter:").Append(filter).Append('|');
+            foreach (var parameter in report.Parameters)
+                sb.Append("parameter:").Append(parameter.Name).Append(':').Append(parameter.Description).Append('|');
             foreach (var control in report.AllControls<XRControl>())
             {
                 var b = control.BoundsF;
@@ -128,17 +141,17 @@ Expression rules (DevExpress criteria language):
         /// Parses the LLM response into a spec; returns null if it is not valid JSON of the
         /// required shape. A positional record deserializes "{}" without complaint (every
         /// member null), so the shape is checked here rather than letting BuildReport NRE.
-        /// Missing collections become empty; a missing masterView is a parse failure.
+        /// Missing collections become empty; a missing masterView is a parse failure. Text around
+        /// the JSON object (fences, a sentence before it) is ignored.
         /// </summary>
         public static ReportSpec? ParseSpec(string rawResponse)
         {
-            var text = rawResponse.Trim();
-            if (text.StartsWith("```"))
-                text = text.Trim('`').Replace("json\n", "").Trim();
+            var (start, end) = (rawResponse.IndexOf('{'), rawResponse.LastIndexOf('}'));
+            if (start < 0 || end < start) return null;
             ReportSpec? spec;
             try
             {
-                spec = JsonSerializer.Deserialize<ReportSpec>(text,
+                spec = JsonSerializer.Deserialize<ReportSpec>(rawResponse[start..(end + 1)],
                     new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
             }
             catch (JsonException)
@@ -161,6 +174,9 @@ Expression rules (DevExpress criteria language):
             return spec with
             {
                 Title = spec.Title ?? "",
+                Filter = string.IsNullOrWhiteSpace(spec.Filter) ? null : spec.Filter,
+                Parameter = string.IsNullOrWhiteSpace(spec.Parameter?.Column) ? null : spec.Parameter,
+                Omitted = (spec.Omitted ?? []).Where(o => !string.IsNullOrWhiteSpace(o)).ToList(),
                 MasterFields = masterFields,
                 Levels = levels.Select(l => l with
                 {
@@ -180,11 +196,8 @@ Expression rules (DevExpress criteria language):
             var tableLevel = spec.Levels.FindLastIndex(l => l.Columns.Count > 0);
             if (tableLevel >= 0) spec = spec with { Levels = spec.Levels.Take(tableLevel + 1).ToList() };
 
-            var report = new XtraReport
-            {
-                DataSource = SchemaSqlDataSourceFactory.Create(schema, connectionName, connectionParams),
-                DataMember = spec.MasterView,
-            };
+            var dataSource = SchemaSqlDataSourceFactory.Create(schema, connectionName, connectionParams);
+            var report = new XtraReport { DataSource = dataSource, DataMember = spec.MasterView };
 
             var header = new ReportHeaderBand { HeightF = 40 };
             header.Controls.Add(new XRLabel
@@ -273,17 +286,31 @@ Expression rules (DevExpress criteria language):
                 bands.Add(band);
             }
 
+            // The views the report reads; the others leave the data source below (RPT-022).
+            var views = new HashSet<string> { spec.MasterView };
+            var readsParentRow = false;
+            foreach (var field in rootFields) Use(field.Expression, spec.MasterView);
+            foreach (var (level, entity) in levels)
+            {
+                views.Add(entity);
+                foreach (var expression in level.HeaderFields.Select(f => f.Expression).Concat(level.Columns.Select(c => c.Expression)))
+                    Use(expression, entity);
+            }
+
             // A total per row of level N (-1 is the master row) sits in the footer of the band below it.
             if (levels.Count > 0)
                 foreach (var group in totals.GroupBy(t => OwnerLevel(t, spec, levels)))
-                    bands[group.Key + 1].Bands.Add(TotalsBand(new GroupFooterBand(), group
-                        .Select(t => t with { Expression = TotalExpression(t.Expression, group.Key, spec.MasterView, levels, relations) })
-                        .ToList(), PageWidth));
+                {
+                    var rows = group.Select(t => t with { Expression = TotalExpression(t.Expression, group.Key, spec.MasterView, levels, relations) }).ToList();
+                    foreach (var total in rows) Use(total.Expression, levels[group.Key + 1].Entity);
+                    bands[group.Key + 1].Bands.Add(TotalsBand(new GroupFooterBand(), rows, PageWidth));
+                }
             else if (totals.Count > 0)
             {
                 // No level to total per: the totals cover all master rows.
                 if (totals.FirstOrDefault(t => !string.IsNullOrWhiteSpace(t.Per) && t.Per != spec.MasterView) is TotalSpec unknown)
                     throw new InvalidOperationException($"Total '{unknown.Label}': \"per\" is '{unknown.Per}', but the report has no levels.");
+                foreach (var total in totals) Use(total.Expression, spec.MasterView);
                 report.Bands.Add(TotalsBand(new ReportFooterBand(), totals, PageWidth));
             }
 
@@ -291,7 +318,21 @@ Expression rules (DevExpress criteria language):
                 // On the master row itself: a level that prints nothing cannot carry the break.
                 rootDetail.PageBreak = PageBreak.BeforeBandExceptFirstEntry;
 
+            if (!readsParentRow) SchemaSqlDataSourceFactory.KeepOnly(dataSource, views);
+            SchemaSqlDataSourceFactory.SelectMasterRows(report, schema, spec.Filter, spec.Parameter);
             return report;
+
+            void Use(string expression, string entity)
+            {
+                // The walk skips ^ paths (the parent row), so what they read is not known: keep every view.
+                readsParentRow |= expression.Contains('^');
+                foreach (var p in FieldPathRewriter.Paths(expression, entity, relations))
+                {
+                    var view = p.Entity;
+                    foreach (var segment in p.Path.Split('.'))
+                        if (relations.TryGetValue((view, segment), out var next)) views.Add(view = next);
+                }
+            }
         }
 
         /// <summary>A master field as a table column; numbers, recognized by their format, align right.</summary>

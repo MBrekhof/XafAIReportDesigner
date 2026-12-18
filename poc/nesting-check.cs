@@ -100,6 +100,47 @@ using (var listReport = ReportSpecTranslator.BuildReport(orderList, schema, "nes
     if (args.Length > 0) listReport.ExportToPdf(args[0]);
 }
 
+// RPT-022: the database applies the filter and the picked value, also after save and load.
+const string SqlFilter = """WHERE o."Freight" >= 20 AND o."OrderDate" >= '2024-03-01' AND o."ShipCountry" = 'Germany'""";
+var chosen = new ReportSpec("Picked", "Orders", true, [new FieldSpec("'MASTERROW'", null, null)],
+    [new LevelSpec("OrdersOrderItems", [], [new ColumnSpec("'ITEMROW'", "Item", null, false), new ColumnSpec("[OrderItemsProducts].[Name]", "Product", null, false)])],
+    [new TotalSpec("", "Sum([Quantity])", "SUM{0:0.0000}", "Orders")],
+    "[Freight] >= 20 And [OrderDate] >= #2024-03-01#", new ParameterSpec("ShipCountry", "Country"));
+using (var built = ReportSpecTranslator.BuildReport(chosen, schema, "nesting-check", parameters))
+using (var layout = new MemoryStream())
+using (var loaded = new DevExpress.XtraReports.UI.XtraReport())
+{
+    built.SaveLayoutToXml(layout);
+    layout.Position = 0;
+    loaded.LoadLayoutFromXml(layout);
+    foreach (var report in new[] { built, loaded })
+    {
+        var name = report == built ? "picked" : "picked, after save and load";
+        var sources = DevExpress.XtraReports.DataSourceManager.GetDataSources(report, includeSubReports: true).OfType<DevExpress.DataAccess.Sql.SqlDataSource>().Distinct().ToList();
+        foreach (var source in sources) source.ConnectionParameters = parameters;
+        report.RequestParameters = false;
+        report.Parameters[0].Value = "Germany";
+        var text = Print(report);
+        Equal(Scalar($"""SELECT count(*) FROM "Orders" o {SqlFilter}"""), Count(text, "MASTERROW"), $"{name}: only the selected rows");
+        Equal(Scalar($"""SELECT count(*) FROM "Orders" o JOIN "OrderItems" i ON i."OrderId" = o."ID" {SqlFilter}"""), Count(text, "ITEMROW"), $"{name}: only their details");
+        Amounts($"""SELECT sum(i."Quantity") FROM "Orders" o JOIN "OrderItems" i ON i."OrderId" = o."ID" {SqlFilter} GROUP BY o."ID" """, text, "SUM", $"{name}: their totals");
+        sources.Single().Fill("OrdersChoices"); // the report loads it only when it asks for the value
+        Equal(Scalar("""SELECT count(DISTINCT "ShipCountry") FROM "Orders" WHERE "Freight" >= 20 AND "OrderDate" >= '2024-03-01'"""),
+            sources.Single().Result["OrdersChoices"].Count(), $"{name}: every value once in the pick list");
+    }
+}
+// What models also write: relative dates, enum numbers, functions, In and null tests.
+foreach (var (filter, sql) in new[]
+{
+    ("[OrderDate] < AddDays(LocalDateTimeToday(), -30)", "\"OrderDate\" < current_date - 30"),
+    ("[Status] = 2", "\"Status\" = 2"),
+    ("[ShippedDate] Is Null Or [ShipCity] In ('Berlin', 'London')", "\"ShippedDate\" IS NULL OR \"ShipCity\" IN ('Berlin', 'London')"),
+    ("Contains([ShipCity], 'on') And GetYear([OrderDate]) = 2024", "\"ShipCity\" LIKE '%on%' AND extract(year from \"OrderDate\") = 2024"),
+    ("[OrderDate] Between(#2024-02-01#, #2024-06-30#)", "\"OrderDate\" BETWEEN '2024-02-01' AND '2024-06-30'"),
+})
+    using (var report = ReportSpecTranslator.BuildReport(orderList with { Filter = filter }, schema, "nesting-check", parameters))
+        Equal(Scalar($"SELECT count(*) FROM \"Orders\" WHERE {sql}"), Count(Print(report), "LISTROW"), $"filter {filter}");
+
 Console.WriteLine("nesting-check: all assertions passed");
 return 0;
 

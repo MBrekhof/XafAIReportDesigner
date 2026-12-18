@@ -165,6 +165,46 @@ foreach (var shown in new[] { "Iif([Quantity] > 1, [ProductId], null)", "ToStr([
     Assert(Issues(Columns("Orders", "OrdersOrderItems", "[Quantity]", shown)).Any(i => i.Contains("raw id")), $"a computed id is reported: {shown}", []);
 Assert(Issues(Columns("Customers", "CustomersOrders", "[OrderDate]", "[OrdersOrderItems].Max([ProductId])")).Any(i => i.Contains("raw id")), "Max of an id is reported", []);
 
+// 9. RPT-022: filter, parameter, omitted parts, and a data source with only the views in use.
+var picked = new ReportSpec("P", "Orders", true, [new FieldSpec("[OrdersCustomers].[CompanyName]", null, null)],
+    [new LevelSpec("OrdersOrderItems", [], [new ColumnSpec("[Quantity]", "q", null, true)])],
+    [new TotalSpec("T", "Sum([Quantity])", null, "Orders")], "[ShipCity] <> 'x.[y]' And [Orders].[Freight] > 5", new ParameterSpec("[ShipCountry]", "Country"));
+var pickedReport = ReportSpecTranslator.BuildReport(picked, schema, "X", conn);
+var pickedSource = (DevExpress.DataAccess.Sql.SqlDataSource)pickedReport.DataSource;
+Assert(pickedSource.Queries.Select(q => q.Name).Order().SequenceEqual(["Customers", "OrderItems", "Orders", "OrdersChoices"]), "only the views in use are queried",
+    pickedSource.Queries.Select(q => q.Name));
+Assert(pickedSource.Relations.All(r => r.MasterQueryName != "Products" && r.DetailQueryName != "Products"), "no relation to a view that is gone", []);
+Assert(Issues(picked).Count == 0, "filter and parameter give no issue", Issues(picked));
+var pickedFilter = SchemaSqlDataSourceFactory.MasterQuery(pickedReport).FilterString;
+Assert(pickedFilter == "[Orders.ShipCity] <> 'x.[y]' And [Orders.Freight] > 5 And [Orders.ShipCountry] = ?pShipCountry", "the filter names the view's columns once", [pickedFilter]);
+Assert(Issues(picked with { Filter = "[OrdersCustomers].[Country] = 'Germany'" }).Any(i => i.StartsWith("filter:")), "a filter on a related view is reported", []);
+Assert(Issues(picked with { Filter = "[OrdersOrderItems].Count() > 1" }).Any(i => i.StartsWith("filter:")), "a filter with an aggregate is reported", []);
+Fails(picked with { Filter = "[Freight] >" }, "does not parse");
+Fails(picked with { Parameter = new ParameterSpec("Nope", null) }, "'Nope'");
+Assert(((DevExpress.DataAccess.Sql.SqlDataSource)ReportSpecTranslator.BuildReport(parentRow, schema, "X", conn).DataSource).Queries.Count == schema.Entities.Count,
+    "a parent-row path keeps every view", []);
+
+ReportSpecTranslator.AttachSpec(pickedReport, "{}", "p");
+using (var ms = new MemoryStream())
+{
+    pickedReport.SaveLayoutToXml(ms);
+    ms.Position = 0;
+    var again = new XtraReport();
+    again.LoadLayoutFromXml(ms);
+    Assert(!ReportSpecTranslator.HasManualEdits(again), "filter and parameter survive a save/load round trip", []);
+    SchemaSqlDataSourceFactory.MasterQuery(again).FilterString = "[Orders.Freight] > 6";
+    Assert(ReportSpecTranslator.HasManualEdits(again), "a changed query filter is a manual edit", []);
+}
+var chatty = ReportSpecTranslator.ParseSpec("""Here it is: ```json {"masterView":"Orders","filter":" ","omitted":["sorting",""]} ``` Enjoy.""");
+Assert(chatty is { MasterView: "Orders", Filter: null, Omitted: ["sorting"] }, "ParseSpec ignores text around the JSON and empty entries", []);
+
+void Fails(ReportSpec s, string message)
+{
+    try { ReportSpecTranslator.BuildReport(s, schema, "X", conn); }
+    catch (InvalidOperationException ex) { Assert(ex.Message.Contains(message), $"fails the roll: {message}", [ex.Message]); return; }
+    Assert(false, $"fails the roll: {message}", []);
+}
+
 Console.WriteLine("translator-check: all assertions passed");
 return 0;
 
