@@ -8,3 +8,4 @@
 | RPT-017, 024, 020 | 1 implementation | 0/3/0 | 3 / 0 | 3.9 min, 529,220 | not run | The benchmark would have passed a report with the wrong product on every row |
 | RPT-022 | 1 implementation | 1/0/0 | 1 / 0 | 2.9 min, 635,145 | not run | Modify would have thrown away a changed parameter type or pick list |
 | RPT-021, 022, 020 | 1 implementation | 2/2/1 | 1 / 4 | 6.3 min, 2,996,359 | not run | None of the four larger ones held; the small one (a chat client per request) was taken |
+| RPT-021, 022, 020 | 2 implementation | 0/2/0 | 0 / 1 (1 accepted) | 2.7 min, 394,113 | not run | None |
