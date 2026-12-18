@@ -154,6 +154,12 @@ Assert(Issues(list).Count == 0, "a list has no binding issues", Issues(list));
 var paged = ReportSpecTranslator.BuildReport(list with { PagePerMasterRow = true }, schema, "X", conn);
 Assert(paged.Bands.OfType<DetailBand>().Single().Controls.OfType<XRLabel>().Count() == 3, "one page per record keeps the stacked labels", []);
 
+// 8. RPT-024: an id in a report is an issue, in a table and in a label; using one in an aggregate is not.
+Assert(Issues(Columns("Orders", "OrdersOrderItems", "[ProductId]", "[OrderItemsOrders].[ID]")).Count(i => i.Contains("raw id")) == 2, "raw ids in a table are reported", []);
+Assert(Issues(new ReportSpec("L", "Orders", true, [new FieldSpec("[CustomerId]", "Customer", null)], [], [])).Count == 1, "a raw id in a label is reported", []);
+Assert(Issues(Columns("Customers", "CustomersOrders", "[OrderDate]", "[OrdersOrderItems][[ProductId] Is Not Null].Count()")).Count == 0, "an id in the condition of an aggregate is not an issue",
+    Issues(Columns("Customers", "CustomersOrders", "[OrderDate]", "[OrdersOrderItems][[ProductId] Is Not Null].Count()")));
+
 Console.WriteLine("translator-check: all assertions passed");
 return 0;
 

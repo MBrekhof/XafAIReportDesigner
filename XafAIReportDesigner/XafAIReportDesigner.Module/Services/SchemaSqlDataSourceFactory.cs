@@ -92,6 +92,7 @@ namespace XafAIReportDesigner.Module.Services
             var relations = BuildRelationMap(schema);
             var columns = BuildColumnMap(schema);
             var collections = BuildCollectionRelations(schema);
+            var foreignKeys = ForeignKeys(schema).Select(f => (f.OwnerTable, f.FkColumn)).ToHashSet();
 
             ValidateBands(report.Bands, ResolveContext(report.DataMember, relations, columns, issues, "report"));
             return issues;
@@ -173,8 +174,11 @@ namespace XafAIReportDesigner.Module.Services
                 }
                 // ponytail: not reported for single labels. An invoice has no customer of its own, and
                 // [InvoicesOrders].[OrdersCustomers].[CompanyName] is the sensible way to show one.
-                return losesRows && (inTable || path.InAggregate || path.IsCollection)
-                    ? "goes through a one-to-many relation and reads only the first related row — it needs its own level."
+                if (losesRows && (inTable || path.InAggregate || path.IsCollection))
+                    return "goes through a one-to-many relation and reads only the first related row — it needs its own level.";
+                // An id inside an aggregate is fine; printing one shows a GUID where the reader expects a name (RPT-024).
+                return !path.InAggregate && (segments[^1] == "ID" || foreignKeys.Contains((entity, segments[^1])))
+                    ? "prints a raw id — use a readable column of the related view."
                     : null;
             }
         }
