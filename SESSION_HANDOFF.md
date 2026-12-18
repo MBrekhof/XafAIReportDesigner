@@ -1,36 +1,32 @@
-# Session handoff, 2026-12-18 (second session)
+# Session handoff, 2026-12-18 (third session)
 
 ## State
 
-RPT-020 (CARD-3621) is half done, on branch `rpt-020-dx-benchmark`. Martin stopped the session during the last DevExpress runs.
+RPT-023 (CARD-3625) is finished in bb4d68d, merged to master on 2026-12-18. Invoice reports now print every item and one set of totals per invoice. The result and the benchmark are in the card's conclusion.
 
-Measured with `poc/dx-benchmark.cs` (temperature 1, same prompt, schema, database and OpenAI client for both pipelines). "Correct" means every item row, line total and total matches the database.
+| Our pipeline | Before | After |
+|---|---|---|
+| invoice, fully correct | 0 of 7 | 11 of 13 |
+| customers, fully correct | 6 of 7 | 13 of 13 |
 
-| Pipeline | Model | Report | Seconds | Tokens in + out | Correct |
-|---|---|---|---|---|---|
-| Ours | gpt-5.4-mini | invoice | 2-5 | about 2,800 | 0 of 4: a third of the items, wrong totals |
-| Ours | gpt-5.4-mini | customers | 2-3 | about 2,600 | 3 of 4: one run printed a third of the items |
-| Ours | gpt-5.2 | invoice | 6-7 | about 2,900 | 0 of 3: two runs with a third of the items, one with all items; no run had the invoice totals |
-| Ours | gpt-5.2 | customers | 5-6 | about 2,700 | 3 of 3 |
-| DevExpress | gpt-5.4-mini | invoice | 43-95 | 93,000-256,000 | 0 of 3: one empty report, two with a third of the items |
-| DevExpress | gpt-5.4-mini | customers | 58-81 | 129,000-225,000 | 0 of 3: the preview fails with "Invalid data member" |
-| DevExpress | gpt-5.2 | invoice | 182-281 | 161,000-177,000 | 0 of 3: all items, but no invoice totals; one run also had no customer and only the first invoice number |
-| DevExpress | gpt-5.2 | customers | not finished | | |
+It takes 2-9 seconds and about 2,900 tokens per report.
 
-LLMTornado works on the 26.2.3 packages (`poc/generate-poc.cs`: generate, save, reload, modify).
+RPT-020 (CARD-3621) is still half done, on branch `rpt-020-dx-benchmark`. The DevExpress measurements are in that branch: `git show rpt-020-dx-benchmark:SESSION_HANDOFF.md`. Its "Ours" rows are from before RPT-023; use the table above.
 
 ## Next, in this order
 
-1. RPT-023 (CARD-3625), recommended first: our invoice report loses rows and has wrong totals without a warning.
-2. Finish RPT-020: the gpt-5.2 customers runs of DevExpress, then the table and the keep/switch conclusion in DOCS/DONE.md. So far the numbers point to keeping our own pipeline.
-3. RPT-021 (CARD-3622), then RPT-022 (CARD-3623).
+1. RPT-020: bring its branch up to date with master. Run both prompts with gpt-6.3-astra, for DevExpress and for ours, 3 runs each. Then the review, and the table and keep/switch conclusion in the card's conclusion.
+2. RPT-021 (CARD-3622): read the note on the card about false analyzer errors first. Then RPT-022 (CARD-3623). RPT-024 (CARD-3630, product ids printed instead of names) is in Backlog.
 
-## Open question for Martin
+## Decided
 
-Which stronger model should RPT-020 use? gpt-5.2 was chosen because it is the only one that completed under DevExpress 26.1, so the timings compare. It is not the latest: the key also offers gpt-5.4, gpt-5.5, gpt-5.6, and gpt-6 up to gpt-6.3-astra.
+Martin, 2026-12-18: the stronger model for RPT-020 is a newer one instead of gpt-5.2. Claude reads that as gpt-6.3-astra, the newest on the key. The gpt-5.2 measurements stay in the table as they are; the missing DevExpress gpt-5.2 customers runs are not done.
 
 ## Watch out
 
-- `poc/dx-benchmark.cs` costs OpenAI credit and needs the `xaf-postgres` container. It has not had an external review.
-- "20 pages" and "0 validation issues" do not prove a report is right: the broken invoice report has both.
-- RPT-018 and RPT-019 are in Review, waiting for Martin.
+- An entry in DOCS/DONE.md closes the card at the next sync. Add it only after Martin has confirmed the card. RPT-018, RPT-019 and RPT-023 still need theirs.
+- RPT-023 went to Done that way by accident. Agents cannot move it back to Review.
+- `poc/dx-benchmark.cs` exists only on the RPT-020 branch. It costs OpenAI credit and needs the `xaf-postgres` container.
+- `poc/translator-check.cs` needs nothing; `poc/nesting-check.cs` and `poc/store-check.cs` need the `xaf-postgres` container.
+- The design analyzer reports "The data member is invalid" on generated reports that preview correctly, in both hosts. 26.1.3 did the same.
+- Saved reports keep their old layout until they are generated or modified again.
