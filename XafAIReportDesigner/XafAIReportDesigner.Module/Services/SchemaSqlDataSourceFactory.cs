@@ -176,8 +176,8 @@ namespace XafAIReportDesigner.Module.Services
                 // [InvoicesOrders].[OrdersCustomers].[CompanyName] is the sensible way to show one.
                 if (losesRows && (inTable || path.InAggregate || path.IsCollection))
                     return "goes through a one-to-many relation and reads only the first related row — it needs its own level.";
-                // An id inside an aggregate is fine; printing one shows a GUID where the reader expects a name (RPT-024).
-                return !path.InAggregate && (segments[^1] == "ID" || foreignKeys.Contains((entity, segments[^1])))
+                // Testing an id is fine; printing one, also as Max([ID]), shows a GUID where the reader expects a name (RPT-024).
+                return !path.Compared && !path.IsCollection && (segments[^1] == "ID" || foreignKeys.Contains((entity, segments[^1])))
                     ? "prints a raw id — use a readable column of the related view."
                     : null;
             }

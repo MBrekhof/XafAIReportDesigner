@@ -3,10 +3,12 @@
 #:package Npgsql@10.0.4
 #:project ../XafAIReportDesigner/XafAIReportDesigner.Module/XafAIReportDesigner.Module.csproj
 #:property PublishAot=false
+#:property NoWarn=$(NoWarn);OPENAI001
 
 // RPT-020: DevExpress prompt-to-report against our own pipeline. Same prompt, schema, database,
 // model, chat client and temperature. Costs OpenAI credit; needs the xaf-postgres container.
 // Run:  dotnet run poc/dx-benchmark.cs -- <model> <ours|dx> <invoice|customers> <runs> <output folder>
+// Check the saved reports of a folder again, without a model:  dotnet run poc/dx-benchmark.cs -- recheck <folder>
 
 using System.Diagnostics;
 using System.Globalization;
@@ -22,6 +24,8 @@ using Microsoft.Extensions.AI;
 using Npgsql;
 using XafAIReportDesigner.Module.Services;
 
+var recheck = args is ["recheck", _];
+if (recheck) args = ["", "", "", "0", args[1]];
 if (args.Length != 5) { Console.WriteLine("args: <model> <ours|dx> <invoice|customers> <runs> <output folder>"); return 1; }
 var (model, pipeline, scenario, runs, outDir) = (args[0], args[1], args[2], int.Parse(args[3]), args[4]);
 Directory.CreateDirectory(outDir);
@@ -37,6 +41,7 @@ const string CustomersPrompt =
     "Per customer show company name, city and country. Under it every order of that customer: order date and ship city, " +
     "followed by a table with that order's items: product name, quantity, unit price, and line total with the discount applied. " +
     "Below each order's items: the order total.";
+Expected expected;
 var prompt = scenario == "invoice" ? InvoicePrompt : CustomersPrompt;
 
 var config = JsonDocument.Parse(File.ReadAllText(
@@ -58,10 +63,31 @@ Report band rules for the attached data source (follow these exactly):
 - Keep each master row's header, detail table and totals together; insert the page break after the master row's totals.
 """;
 
-var expected = LoadExpected();
+if (recheck)
+{
+    foreach (var file in Directory.GetFiles(outDir, "*.repx").Order())
+    {
+        scenario = file.Contains("-invoice-") ? "invoice" : "customers";
+        expected = LoadExpected();
+        using var saved = new XtraReport();
+        saved.LoadLayoutFromXml(file);
+        foreach (var source in DevExpress.XtraReports.DataSourceManager.GetDataSources(saved, includeSubReports: true).OfType<DevExpress.DataAccess.Sql.SqlDataSource>())
+            source.ConnectionParameters = parameters;
+        string result;
+        try { result = Check(saved); }
+        catch (Exception ex) { result = "PRINT FAILED: " + Flatten(ex); }
+        Console.WriteLine($"{Path.GetFileNameWithoutExtension(file)} | issues {SchemaSqlDataSourceFactory.ValidateBindings(saved, schema).Count} | {result}");
+    }
+    return 0;
+}
+
+expected = LoadExpected();
 for (int run = 1; run <= runs; run++)
 {
-    using var openAi = new OpenAI.Chat.ChatClient(model, apiKey).AsIChatClient();
+    // gpt-6 refuses tool calls, which DevExpress needs, on the Chat Completions API.
+    using var openAi = model.StartsWith("gpt-6")
+        ? new OpenAI.Responses.ResponsesClient(apiKey).AsIChatClient(model)
+        : new OpenAI.Chat.ChatClient(model, apiKey).AsIChatClient();
     using var client = new MeteredClient(openAi);
     var name = $"{model}-{pipeline}-{scenario}-{run}";
     var watch = Stopwatch.StartNew();
@@ -140,12 +166,22 @@ string Check(XtraReport report)
     using var stream = new MemoryStream();
     report.ExportToText(stream, new TextExportOptions { Encoding = Encoding.UTF8 });
     var text = Encoding.UTF8.GetString(stream.ToArray());
-    var numbers = Regex.Matches(text, @"\d[\d,]*(\.\d+)?")
-        .Select(m => decimal.Parse(m.Value.TrimEnd(','), NumberStyles.Number, CultureInfo.InvariantCulture)).ToList();
-    var items = expected.Products.Sum(p => Regex.Matches(text, Regex.Escape(p)).Count);
+    var numbers = Numbers(text);
+    // A row counts when its product and its own line total are printed on one line. Largest first:
+    // the total of one row can equal the unit price on another row of the same product.
+    var lines = text.Split('\n').Select(l => (Text: l, Numbers: Numbers(l))).ToList();
+    var items = expected.Lines.OrderByDescending(e => e.Amount).Count(e =>
+    {
+        var at = lines.FindIndex(l => l.Text.Contains(e.Product) && l.Numbers.Exists(n => Math.Abs(n - e.Amount) <= 0.011m));
+        if (at >= 0) lines.RemoveAt(at);
+        return at >= 0;
+    });
     var masters = expected.Masters.Count(m => text.Contains(m));
     return $"pages {report.Pages.Count}, masters {masters}/{expected.Masters.Count}, item rows {items}/{expected.Lines.Count}, " +
-        $"line totals {Found(expected.Lines)}/{expected.Lines.Count}, totals {Found(expected.Totals)}/{expected.Totals.Count}";
+        $"line totals {Found(expected.Lines.Select(l => l.Amount).ToList())}/{expected.Lines.Count}, totals {Found(expected.Totals)}/{expected.Totals.Count}";
+
+    static List<decimal> Numbers(string s) => Regex.Matches(s, @"\d[\d,]*(\.\d+)?")
+        .Select(m => decimal.Parse(m.Value.TrimEnd(','), NumberStyles.Number, CultureInfo.InvariantCulture)).ToList();
 
     // Every expected amount must be printed as often as it occurs; a cent of rounding is allowed.
     int Found(List<decimal> amounts)
@@ -163,21 +199,21 @@ string Check(XtraReport report)
 Expected LoadExpected()
 {
     const string Amount = """i."Quantity" * i."UnitPrice" * (1 - i."Discount" / 100)""";
-    const string From = """FROM "OrderItems" i JOIN "Orders" o ON o."ID" = i."OrderId" """;
-    var products = Strings("""SELECT DISTINCT "Name" FROM "Products" """);
+    const string From = """FROM "OrderItems" i JOIN "Orders" o ON o."ID" = i."OrderId" JOIN "Products" p ON p."ID" = i."ProductId" """;
     if (scenario == "invoice")
     {
         var subtotals = Decimals($"""SELECT sum({Amount}) {From} WHERE o."InvoiceId" IS NOT NULL GROUP BY o."InvoiceId" """);
-        return new(Strings("""SELECT "InvoiceNumber" FROM "Invoices" """), products,
-            Decimals($"""SELECT {Amount} {From} WHERE o."InvoiceId" IS NOT NULL"""),
+        return new(Strings("""SELECT "InvoiceNumber" FROM "Invoices" """),
+            Rows($"""SELECT p."Name", {Amount} {From} WHERE o."InvoiceId" IS NOT NULL"""),
             [.. subtotals, .. subtotals.Select(s => s * 0.21m), .. subtotals.Select(s => s * 1.21m)]);
     }
-    return new(Strings("""SELECT "CompanyName" FROM "Customers" """), products,
-        Decimals($"SELECT {Amount} {From}"),
+    return new(Strings("""SELECT "CompanyName" FROM "Customers" """),
+        Rows($"""SELECT p."Name", {Amount} {From}"""),
         Decimals($"""SELECT sum({Amount}) {From} GROUP BY o."ID" """));
 }
 
 List<string> Strings(string sql) => Query(sql, r => r.GetString(0));
+List<(string Product, decimal Amount)> Rows(string sql) => Query(sql, r => (r.GetString(0), r.GetDecimal(1)));
 List<decimal> Decimals(string sql) => Query(sql, r => r.GetDecimal(0));
 List<T> Query<T>(string sql, Func<NpgsqlDataReader, T> read)
 {
@@ -197,7 +233,7 @@ static string Flatten(Exception ex)
     return string.Join(" <- ", parts).ReplaceLineEndings(" ");
 }
 
-record Expected(List<string> Masters, List<string> Products, List<decimal> Lines, List<decimal> Totals);
+record Expected(List<string> Masters, List<(string Product, decimal Amount)> Lines, List<decimal> Totals);
 
 // Counts calls and tokens, and sets the temperature both pipelines run at.
 class MeteredClient(IChatClient inner) : DelegatingChatClient(inner)

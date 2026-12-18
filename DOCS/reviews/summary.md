@@ -5,3 +5,4 @@
 | RPT-018 | 1 implementation | 0/1/1 | 2 / 0 | 3.4 min, 293,450 | not run | The page break on an empty detail band had no check; it now has one |
 | RPT-019 | 1 implementation | 0/1/1 | 2 / 0 | 5.1 min, 1,311,749 | not run | The one script that runs EF Core 10 had only been compiled; it has now been run |
 | RPT-023 | 1 implementation | 0/1/2 | 0 / 1 (2 accepted) | 10.8 min, 1,796,017 | not run | None: the one should-fix was disproved by a test, which stays as a check |
+| RPT-017, 024, 020 | 1 implementation | 0/3/0 | 3 / 0 | 3.9 min, 529,220 | not run | The benchmark would have passed a report with the wrong product on every row |
