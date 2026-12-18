@@ -146,7 +146,7 @@ up-to-3-rolls keep-best. Verified: 5 headless runs, 0 validation issues, PDFs ar
 checked (items, discounts, Subtotal/VAT/Grand Total); ~4s per generation vs 140–400s DX-CTP.
 Hard-won translator rules (verified by diffing DX-generated layout XML via `poc/dump-layout.cs`):
 ONE root-level DetailReportBand with full absolute relation path (nesting/intermediate bands
-break iteration), EXPLICIT DataSource on the band (else only first detail row prints while
+break iteration — *wrong, corrected by RPT-018: one band prints only the first intermediate row*), EXPLICIT DataSource on the band (else only first detail row prints while
 footer aggregates still see all rows), totals as top-level `Sum()`/`Count()`/`Avg()` with
 `TextFormatString` (a `FormatString()` wrapper silently defeats summary evaluation), and
 `RepairChains()` — BFS over the relation graph deterministically fixing under-qualified,

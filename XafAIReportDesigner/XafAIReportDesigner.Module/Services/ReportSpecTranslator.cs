@@ -34,11 +34,11 @@ JSON shape:
   "levels": [                        // nested one-to-many drill-downs, outermost first
     {
       "relation": string,            // EXACTLY ONE relation name, valid from the previous level's entity (or from masterView for the first level)
-      "headerFields": [ {"expression": string, "label": string|null, "format": string|null} ],  // INTERMEDIATE levels only: lookup fields printed once per master row (the first related row). The INNERMOST level MUST use "headerFields": [] — everything it shows goes in columns.
+      "headerFields": [ {"expression": string, "label": string|null, "format": string|null} ],  // INTERMEDIATE levels only: fields of this level's row, printed once per row of this level (e.g. per order). The INNERMOST level MUST use "headerFields": [] — everything it shows goes in columns.
       "columns": [ {"expression": string, "header": string, "format": string|null, "rightAlign": bool} ]  // table over THIS level's rows; only the innermost level's columns are rendered
     }
   ],
-  "totals": [ {"label": string, "expression": string, "format": string|null} ]   // rendered after the innermost table, once per master row
+  "totals": [ {"label": string, "expression": string, "format": string|null} ]   // rendered after the innermost table: per master row with one level, per row of the level above it with more levels
 }
 
 Expression rules (DevExpress criteria language):
@@ -184,10 +184,7 @@ Expression rules (DevExpress criteria language):
             });
             report.Bands.Add(header);
 
-            // Master fields plus upper-level headerFields (prefixed with their relation path),
-            // once per master row. Lookup chains resolve fine from the root band; only the
-            // DEEPEST level becomes a DetailReportBand — the proven DX shape. An intermediate
-            // band with a prefix of the deep band's path breaks the deep band's iteration.
+            // Master fields: once per master row, in the report's own detail band.
             var relations = SchemaSqlDataSourceFactory.BuildRelationMap(schema);
             var columns = SchemaSqlDataSourceFactory.BuildColumnMap(schema);
 
@@ -198,64 +195,55 @@ Expression rules (DevExpress criteria language):
                 var repaired = field with { Expression = RepairChains(field.Expression, spec.MasterView, relations, columns) };
                 if (seen.Add(repaired.Expression)) rootFields.Add(repaired);
             }
-            // ponytail: the innermost level's headerFields have no band to live in (its rows ARE
-            // the table) — the prompt forbids them; if a model still emits them they are dropped.
-            var prefix = new List<string>();
-            foreach (var level in spec.Levels.Take(Math.Max(0, spec.Levels.Count - 1)))
-            {
-                prefix.Add(level.Relation);
-                foreach (var field in level.HeaderFields)
-                {
-                    var prefixed = PrefixChains(field.Expression, prefix);
-                    prefixed = RepairChains(prefixed, spec.MasterView, relations, columns);
-                    if (seen.Add(prefixed))
-                        rootFields.Add(field with { Expression = prefixed });
-                }
-            }
-
-            var rootDetail = new DetailBand { HeightF = rootFields.Count * 22 + 8 };
-            float y = 4;
-            foreach (var field in rootFields)
-            {
-                var label = new XRLabel { WidthF = PageWidth, HeightF = 20, TopF = y, Font = new Font("Segoe UI", 9.75f) };
-                label.ExpressionBindings.Add(new ExpressionBinding("Text", WithLabel(field)));
-                rootDetail.Controls.Add(label);
-                y += 22;
-            }
+            var rootDetail = FieldsBand(rootFields, PageWidth);
             report.Bands.Add(rootDetail);
 
-            // Single deep band with the full absolute path.
+            // One DetailReportBand per level, each NESTED in the previous one. A single band with the
+            // full path iterates only the FIRST row of an intermediate level, so every other order of a
+            // customer vanished without a warning (RPT-018). DataMember is the absolute path from the
+            // master view, also for a nested band; the explicit DataSource is needed on every band,
+            // without it only the first detail row prints.
             DetailReportBand? lastBand = null;
             var deepEntity = spec.MasterView;
-            foreach (var level in spec.Levels)
-                if (relations.TryGetValue((deepEntity, level.Relation), out var target)) deepEntity = target;
-
-            if (spec.Levels.Count > 0)
+            var path = spec.MasterView;
+            for (int i = 0; i < spec.Levels.Count; i++)
             {
-                var deepest = spec.Levels[^1];
-                var path = spec.MasterView + "." + string.Join(".", spec.Levels.Select(l => l.Relation));
-                // Explicit DataSource on the band (DX-generated layouts do this) — without it the
-                // detail prints only the first row even though footer aggregates see all rows.
+                var level = spec.Levels[i];
+                if (relations.TryGetValue((deepEntity, level.Relation), out var target)) deepEntity = target;
+                path += "." + level.Relation;
                 var band = new DetailReportBand
                 {
-                    Name = "level_" + deepest.Relation,
+                    Name = "level_" + level.Relation,
                     DataSource = report.DataSource,
                     DataMember = path,
                 };
+                // A row without children prints nothing here, not one blank child row.
+                band.ReportPrintOptions.PrintOnEmptyDataSource = false;
 
-                var repairedColumns = deepest.Columns
-                    .Select(c => c with { Expression = RepairChains(c.Expression, deepEntity, relations, columns) })
-                    .ToList();
-                var detail = new DetailBand { HeightF = repairedColumns.Count > 0 ? 24 : 0 };
-                if (repairedColumns.Count > 0)
+                if (i < spec.Levels.Count - 1)
                 {
-                    var columnsHeader = new GroupHeaderBand { HeightF = 26, Name = "hdr_" + deepest.Relation };
-                    columnsHeader.Controls.Add(BuildRow(repairedColumns, PageWidth, isHeader: true));
-                    band.Bands.Add(columnsHeader);
-                    detail.Controls.Add(BuildRow(repairedColumns, PageWidth, isHeader: false));
+                    band.Bands.Add(FieldsBand(level.HeaderFields
+                        .Select(f => f with { Expression = RepairChains(f.Expression, deepEntity, relations, columns) })
+                        .ToList(), PageWidth));
                 }
-                band.Bands.Add(detail);
-                report.Bands.Add(band);
+                else
+                {
+                    // ponytail: the innermost level's headerFields have no band to live in (its rows ARE
+                    // the table) — the prompt forbids them; if a model still emits them they are dropped.
+                    var repairedColumns = level.Columns
+                        .Select(c => c with { Expression = RepairChains(c.Expression, deepEntity, relations, columns) })
+                        .ToList();
+                    var detail = new DetailBand { HeightF = repairedColumns.Count > 0 ? 24 : 0 };
+                    if (repairedColumns.Count > 0)
+                    {
+                        var columnsHeader = new GroupHeaderBand { HeightF = 26, Name = "hdr_" + level.Relation };
+                        columnsHeader.Controls.Add(BuildRow(repairedColumns, PageWidth, isHeader: true));
+                        band.Bands.Add(columnsHeader);
+                        detail.Controls.Add(BuildRow(repairedColumns, PageWidth, isHeader: false));
+                    }
+                    band.Bands.Add(detail);
+                }
+                (lastBand?.Bands ?? report.Bands).Add(band);
                 lastBand = band;
             }
 
@@ -292,7 +280,8 @@ Expression rules (DevExpress criteria language):
             }
 
             if (spec.PagePerMasterRow)
-                (lastBand ?? (Band)rootDetail).PageBreak = PageBreak.AfterBand;
+                // On the master row itself: a level that prints nothing cannot carry the break.
+                rootDetail.PageBreak = PageBreak.BeforeBandExceptFirstEntry;
 
             return report;
         }
@@ -348,12 +337,19 @@ Expression rules (DevExpress criteria language):
         private static string Formatted(string expression, string? format) =>
             NormalizeFormat(format) is string f ? $"FormatString({Literal(f)}, {expression})" : expression;
 
-        private static string PrefixChains(string expression, List<string> prefixSegments)
+        /// <summary>A detail band with one labelled line per field.</summary>
+        private static DetailBand FieldsBand(List<FieldSpec> fields, float pageWidth)
         {
-            var prefixText = string.Concat(prefixSegments.Select(s => $"[{s}]."));
-            return Regex.Replace(expression,
-                @"\[([A-Za-z_][A-Za-z0-9_]*)\](?:\s*\.\s*\[[A-Za-z0-9_]+\])*",
-                m => prefixText + m.Value);
+            var band = new DetailBand { HeightF = fields.Count > 0 ? fields.Count * 22 + 8 : 0 };
+            float y = 4;
+            foreach (var field in fields)
+            {
+                var label = new XRLabel { WidthF = pageWidth, HeightF = 20, TopF = y, Font = new Font("Segoe UI", 9.75f) };
+                label.ExpressionBindings.Add(new ExpressionBinding("Text", WithLabel(field)));
+                band.Controls.Add(label);
+                y += 22;
+            }
+            return band;
         }
 
         /// <summary>

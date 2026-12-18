@@ -36,16 +36,24 @@ Assert(expressions.Contains("[OrderItemsProducts].[UnitPrice]"),
     "over-qualified chain keeps its explicit relation (not rewritten into a parent round trip)", expressions);
 Assert(!expressions.Any(e => e.Contains("[OrderItemsOrders].[OrdersOrderItems]")),
     "no hop-by-hop rewrite into a collection lookup", expressions);
-Assert(expressions.Contains("'Customer: ' + [InvoicesOrders].[OrdersCustomers].[CompanyName]"),
-    "intermediate headerFields prefixed into the root band", expressions);
+Assert(expressions.Contains("'Customer: ' + [OrdersCustomers].[CompanyName]"),
+    "intermediate headerFields bind from their own level", expressions);
 Assert(SchemaSqlDataSourceFactory.ValidateBindings(report, schema).Count == 0, "no binding issues", expressions);
-var deep = report.Bands.OfType<DetailReportBand>().Single();
-Assert(deep.PageBreak == PageBreak.AfterBand, "page break on the deep band", []);
+// RPT-018: one nested band per level, each with its absolute path and an explicit data source.
+var outer = report.Bands.OfType<DetailReportBand>().Single();
+var deep = outer.Bands.OfType<DetailReportBand>().Single();
+Assert(outer.DataMember == "Invoices.InvoicesOrders" && deep.DataMember == "Invoices.InvoicesOrders.OrdersOrderItems",
+    "levels are nested with absolute paths", [outer.DataMember, deep.DataMember]);
+Assert(outer.DataSource == report.DataSource && deep.DataSource == report.DataSource, "explicit DataSource on every level", []);
+Assert(!outer.ReportPrintOptions.PrintOnEmptyDataSource && !deep.ReportPrintOptions.PrintOnEmptyDataSource,
+    "a level without rows prints nothing", []);
+Assert(report.Bands.OfType<DetailBand>().Single().PageBreak == PageBreak.BeforeBandExceptFirstEntry,
+    "page break on the master row", []);
 
 // 2. Master-only report: PagePerMasterRow must land on the root Detail band.
 var flat = new ReportSpec("Flat", "Customers", true, [new FieldSpec("[CompanyName]", null, null)], [], []);
 var flatReport = ReportSpecTranslator.BuildReport(flat, schema, "X", conn);
-Assert(flatReport.Bands.OfType<DetailBand>().Single().PageBreak == PageBreak.AfterBand,
+Assert(flatReport.Bands.OfType<DetailBand>().Single().PageBreak == PageBreak.BeforeBandExceptFirstEntry,
     "page break on root Detail when there are no levels", []);
 
 // 3. Format literal containing an apostrophe.
@@ -84,7 +92,7 @@ Assert(!ReportSpecTranslator.HasManualEdits(reloaded), "no manual edits after sa
 int n = 0;
 foreach (var c in reloaded.AllControls<XRControl>()) if (string.IsNullOrEmpty(c.Name)) c.Name = "auto" + (++n);
 Assert(n > 0 && !ReportSpecTranslator.HasManualEdits(reloaded), "designer-assigned control names are not an edit", []);
-var deepBand = reloaded.Bands.OfType<DetailReportBand>().Single();
+var deepBand = reloaded.Bands.OfType<DetailReportBand>().Single().Bands.OfType<DetailReportBand>().Single();
 deepBand.FilterString = "[Quantity] > 1";
 Assert(ReportSpecTranslator.HasManualEdits(reloaded), "detail band filter change is detected", []);
 deepBand.FilterString = "";

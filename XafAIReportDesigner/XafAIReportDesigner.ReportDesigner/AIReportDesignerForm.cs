@@ -407,7 +407,7 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
     private void RestoreAppConnection(XtraReport report)
     {
         // DataSourceManager, not ComponentStorage — the latter misses data sources
-        // referenced only by DetailReportBands (own-pipeline reports have one).
+        // referenced only by DetailReportBands (own-pipeline reports have one per level).
         foreach (var sqlDs in DevExpress.XtraReports.DataSourceManager
                      .GetDataSources(report, includeSubReports: true).OfType<SqlDataSource>())
         {

@@ -56,8 +56,9 @@ There is no formal test suite.
   layout is the translator's job, not the model's); `ValidateBindings()` parses every expression
   (criteria grammar) and resolves every field path against the schema/relation graph.
 - **`ReportSpecTranslator`** (Module) — the own pipeline's deterministic half: spec records +
-  `BuildSystemPrompt()` + `ParseSpec()` + `BuildReport()`. Encodes the proven band shapes (ONE
-  root-level DetailReportBand with full absolute path and EXPLICIT DataSource; totals as
+  `BuildSystemPrompt()` + `ParseSpec()` + `BuildReport()`. Encodes the proven band shapes (one
+  DetailReportBand PER LEVEL, nested, each with its absolute path and EXPLICIT DataSource; one
+  deep band drops every intermediate row but the first, RPT-018, `poc/nesting-check.cs`; totals as
   top-level `Sum()` with `TextFormatString`) and `RepairChains()` (BFS over the relation graph
   repairs under-/over-qualified and wrong-direction field chains). `poc/generate-poc.cs` is the
   headless harness driving this exact code.

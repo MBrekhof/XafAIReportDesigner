@@ -1,0 +1,346 @@
+diff --git a/CLAUDE.md b/CLAUDE.md
+index bec50dc..d18d2a9 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -56,8 +56,9 @@ There is no formal test suite.
+   layout is the translator's job, not the model's); `ValidateBindings()` parses every expression
+   (criteria grammar) and resolves every field path against the schema/relation graph.
+ - **`ReportSpecTranslator`** (Module) — the own pipeline's deterministic half: spec records +
+-  `BuildSystemPrompt()` + `ParseSpec()` + `BuildReport()`. Encodes the proven band shapes (ONE
+-  root-level DetailReportBand with full absolute path and EXPLICIT DataSource; totals as
++  `BuildSystemPrompt()` + `ParseSpec()` + `BuildReport()`. Encodes the proven band shapes (one
++  DetailReportBand PER LEVEL, nested, each with its absolute path and EXPLICIT DataSource; one
++  deep band drops every intermediate row but the first, RPT-018, `poc/nesting-check.cs`; totals as
+   top-level `Sum()` with `TextFormatString`) and `RepairChains()` (BFS over the relation graph
+   repairs under-/over-qualified and wrong-direction field chains). `poc/generate-poc.cs` is the
+   headless harness driving this exact code.
+@@ -86,9 +87,9 @@ There is no formal test suite.
+ ## Tech Stack
+ 
+ - .NET 10.0 (net10.0 / net10.0-windows)
+-- DevExpress XtraReports 26.1.3 + LLMTornado (any-provider IChatClient)
+-- DevExpress Persistent Base/BaseImpl.EFCore 26.1.3, DevExpress.Reporting.Core 26.1.3 (Module)
+-- EF Core 8.0.18 + PostgreSQL (Npgsql 8)
++- DevExpress XtraReports 26.1.6 + LLMTornado (any-provider IChatClient)
++- DevExpress Persistent Base/BaseImpl.EFCore 26.1.6, DevExpress.Reporting.Core 26.1.6 (Module)
++- EF Core 8.0.28 + PostgreSQL (Npgsql 8) (DevExpress 26.1.6 needs EF Core 8 >= 8.0.28)
+ - Microsoft.Extensions.AI abstractions (via LlmTornado.Microsoft.Extensions.AI)
+ 
+ ## Configuration
+diff --git a/DOCS/DONE.md b/DOCS/DONE.md
+index fdfe73b..ab8a8bb 100644
+--- a/DOCS/DONE.md
++++ b/DOCS/DONE.md
+@@ -146,7 +146,7 @@ up-to-3-rolls keep-best. Verified: 5 headless runs, 0 validation issues, PDFs ar
+ checked (items, discounts, Subtotal/VAT/Grand Total); ~4s per generation vs 140–400s DX-CTP.
+ Hard-won translator rules (verified by diffing DX-generated layout XML via `poc/dump-layout.cs`):
+ ONE root-level DetailReportBand with full absolute relation path (nesting/intermediate bands
+-break iteration), EXPLICIT DataSource on the band (else only first detail row prints while
++break iteration — *wrong, corrected by RPT-018: one band prints only the first intermediate row*), EXPLICIT DataSource on the band (else only first detail row prints while
+ footer aggregates still see all rows), totals as top-level `Sum()`/`Count()`/`Avg()` with
+ `TextFormatString` (a `FormatString()` wrapper silently defeats summary evaluation), and
+ `RepairChains()` — BFS over the relation graph deterministically fixing under-qualified,
+diff --git a/README.md b/README.md
+index 23dd322..25a4fd2 100644
+--- a/README.md
++++ b/README.md
+@@ -107,7 +107,8 @@ story in DOCS/DONE.md).
+ - The own pipeline's spec covers title/master fields/nested levels/columns/totals — the common
+   report shapes. Exotic layouts (cross-tabs, charts, side-by-side subreports) are not in the
+   spec yet; extend `ReportSpec` + `ReportSpecTranslator` as needs appear. Only the innermost
+-  level renders as a table; intermediate levels contribute lookup fields once per master row.
++  level renders as a table; intermediate levels print their fields once per row, and totals are
++  per row of the level above the table (no grand total across intermediate rows).
+ - Modify via AI rebuilds from the spec: designer edits are detected (see Features) but not
+   merged back into the spec. Font/colour-only edits are not detected.
+ - Keep prompts free of data semantics that contradict the schema (e.g. discount formulas) —
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportSpecTranslator.cs b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportSpecTranslator.cs
+index b401aa3..cff6cc5 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportSpecTranslator.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportSpecTranslator.cs
+@@ -34,11 +34,11 @@ JSON shape:
+   "levels": [                        // nested one-to-many drill-downs, outermost first
+     {
+       "relation": string,            // EXACTLY ONE relation name, valid from the previous level's entity (or from masterView for the first level)
+-      "headerFields": [ {"expression": string, "label": string|null, "format": string|null} ],  // INTERMEDIATE levels only: lookup fields printed once per master row (the first related row). The INNERMOST level MUST use "headerFields": [] — everything it shows goes in columns.
++      "headerFields": [ {"expression": string, "label": string|null, "format": string|null} ],  // INTERMEDIATE levels only: fields of this level's row, printed once per row of this level (e.g. per order). The INNERMOST level MUST use "headerFields": [] — everything it shows goes in columns.
+       "columns": [ {"expression": string, "header": string, "format": string|null, "rightAlign": bool} ]  // table over THIS level's rows; only the innermost level's columns are rendered
+     }
+   ],
+-  "totals": [ {"label": string, "expression": string, "format": string|null} ]   // rendered after the innermost table, once per master row
++  "totals": [ {"label": string, "expression": string, "format": string|null} ]   // rendered after the innermost table: per master row with one level, per row of the level above it with more levels
+ }
+ 
+ Expression rules (DevExpress criteria language):
+@@ -184,10 +184,7 @@ Expression rules (DevExpress criteria language):
+             });
+             report.Bands.Add(header);
+ 
+-            // Master fields plus upper-level headerFields (prefixed with their relation path),
+-            // once per master row. Lookup chains resolve fine from the root band; only the
+-            // DEEPEST level becomes a DetailReportBand — the proven DX shape. An intermediate
+-            // band with a prefix of the deep band's path breaks the deep band's iteration.
++            // Master fields: once per master row, in the report's own detail band.
+             var relations = SchemaSqlDataSourceFactory.BuildRelationMap(schema);
+             var columns = SchemaSqlDataSourceFactory.BuildColumnMap(schema);
+ 
+@@ -198,64 +195,55 @@ Expression rules (DevExpress criteria language):
+                 var repaired = field with { Expression = RepairChains(field.Expression, spec.MasterView, relations, columns) };
+                 if (seen.Add(repaired.Expression)) rootFields.Add(repaired);
+             }
+-            // ponytail: the innermost level's headerFields have no band to live in (its rows ARE
+-            // the table) — the prompt forbids them; if a model still emits them they are dropped.
+-            var prefix = new List<string>();
+-            foreach (var level in spec.Levels.Take(Math.Max(0, spec.Levels.Count - 1)))
+-            {
+-                prefix.Add(level.Relation);
+-                foreach (var field in level.HeaderFields)
+-                {
+-                    var prefixed = PrefixChains(field.Expression, prefix);
+-                    prefixed = RepairChains(prefixed, spec.MasterView, relations, columns);
+-                    if (seen.Add(prefixed))
+-                        rootFields.Add(field with { Expression = prefixed });
+-                }
+-            }
+-
+-            var rootDetail = new DetailBand { HeightF = rootFields.Count * 22 + 8 };
+-            float y = 4;
+-            foreach (var field in rootFields)
+-            {
+-                var label = new XRLabel { WidthF = PageWidth, HeightF = 20, TopF = y, Font = new Font("Segoe UI", 9.75f) };
+-                label.ExpressionBindings.Add(new ExpressionBinding("Text", WithLabel(field)));
+-                rootDetail.Controls.Add(label);
+-                y += 22;
+-            }
++            var rootDetail = FieldsBand(rootFields, PageWidth);
+             report.Bands.Add(rootDetail);
+ 
+-            // Single deep band with the full absolute path.
++            // One DetailReportBand per level, each NESTED in the previous one. A single band with the
++            // full path iterates only the FIRST row of an intermediate level, so every other order of a
++            // customer vanished without a warning (RPT-018). DataMember is the absolute path from the
++            // master view, also for a nested band; the explicit DataSource is needed on every band,
++            // without it only the first detail row prints.
+             DetailReportBand? lastBand = null;
+             var deepEntity = spec.MasterView;
+-            foreach (var level in spec.Levels)
+-                if (relations.TryGetValue((deepEntity, level.Relation), out var target)) deepEntity = target;
+-
+-            if (spec.Levels.Count > 0)
++            var path = spec.MasterView;
++            for (int i = 0; i < spec.Levels.Count; i++)
+             {
+-                var deepest = spec.Levels[^1];
+-                var path = spec.MasterView + "." + string.Join(".", spec.Levels.Select(l => l.Relation));
+-                // Explicit DataSource on the band (DX-generated layouts do this) — without it the
+-                // detail prints only the first row even though footer aggregates see all rows.
++                var level = spec.Levels[i];
++                if (relations.TryGetValue((deepEntity, level.Relation), out var target)) deepEntity = target;
++                path += "." + level.Relation;
+                 var band = new DetailReportBand
+                 {
+-                    Name = "level_" + deepest.Relation,
++                    Name = "level_" + level.Relation,
+                     DataSource = report.DataSource,
+                     DataMember = path,
+                 };
++                // A row without children prints nothing here, not one blank child row.
++                band.ReportPrintOptions.PrintOnEmptyDataSource = false;
+ 
+-                var repairedColumns = deepest.Columns
+-                    .Select(c => c with { Expression = RepairChains(c.Expression, deepEntity, relations, columns) })
+-                    .ToList();
+-                var detail = new DetailBand { HeightF = repairedColumns.Count > 0 ? 24 : 0 };
+-                if (repairedColumns.Count > 0)
++                if (i < spec.Levels.Count - 1)
+                 {
+-                    var columnsHeader = new GroupHeaderBand { HeightF = 26, Name = "hdr_" + deepest.Relation };
+-                    columnsHeader.Controls.Add(BuildRow(repairedColumns, PageWidth, isHeader: true));
+-                    band.Bands.Add(columnsHeader);
+-                    detail.Controls.Add(BuildRow(repairedColumns, PageWidth, isHeader: false));
++                    band.Bands.Add(FieldsBand(level.HeaderFields
++                        .Select(f => f with { Expression = RepairChains(f.Expression, deepEntity, relations, columns) })
++                        .ToList(), PageWidth));
+                 }
+-                band.Bands.Add(detail);
+-                report.Bands.Add(band);
++                else
++                {
++                    // ponytail: the innermost level's headerFields have no band to live in (its rows ARE
++                    // the table) — the prompt forbids them; if a model still emits them they are dropped.
++                    var repairedColumns = level.Columns
++                        .Select(c => c with { Expression = RepairChains(c.Expression, deepEntity, relations, columns) })
++                        .ToList();
++                    var detail = new DetailBand { HeightF = repairedColumns.Count > 0 ? 24 : 0 };
++                    if (repairedColumns.Count > 0)
++                    {
++                        var columnsHeader = new GroupHeaderBand { HeightF = 26, Name = "hdr_" + level.Relation };
++                        columnsHeader.Controls.Add(BuildRow(repairedColumns, PageWidth, isHeader: true));
++                        band.Bands.Add(columnsHeader);
++                        detail.Controls.Add(BuildRow(repairedColumns, PageWidth, isHeader: false));
++                    }
++                    band.Bands.Add(detail);
++                }
++                (lastBand?.Bands ?? report.Bands).Add(band);
+                 lastBand = band;
+             }
+ 
+@@ -292,7 +280,8 @@ Expression rules (DevExpress criteria language):
+             }
+ 
+             if (spec.PagePerMasterRow)
+-                (lastBand ?? (Band)rootDetail).PageBreak = PageBreak.AfterBand;
++                // On the master row itself: a level that prints nothing cannot carry the break.
++                rootDetail.PageBreak = PageBreak.BeforeBandExceptFirstEntry;
+ 
+             return report;
+         }
+@@ -348,12 +337,19 @@ Expression rules (DevExpress criteria language):
+         private static string Formatted(string expression, string? format) =>
+             NormalizeFormat(format) is string f ? $"FormatString({Literal(f)}, {expression})" : expression;
+ 
+-        private static string PrefixChains(string expression, List<string> prefixSegments)
++        /// <summary>A detail band with one labelled line per field.</summary>
++        private static DetailBand FieldsBand(List<FieldSpec> fields, float pageWidth)
+         {
+-            var prefixText = string.Concat(prefixSegments.Select(s => $"[{s}]."));
+-            return Regex.Replace(expression,
+-                @"\[([A-Za-z_][A-Za-z0-9_]*)\](?:\s*\.\s*\[[A-Za-z0-9_]+\])*",
+-                m => prefixText + m.Value);
++            var band = new DetailBand { HeightF = fields.Count > 0 ? fields.Count * 22 + 8 : 0 };
++            float y = 4;
++            foreach (var field in fields)
++            {
++                var label = new XRLabel { WidthF = pageWidth, HeightF = 20, TopF = y, Font = new Font("Segoe UI", 9.75f) };
++                label.ExpressionBindings.Add(new ExpressionBinding("Text", WithLabel(field)));
++                band.Controls.Add(label);
++                y += 22;
++            }
++            return band;
+         }
+ 
+         /// <summary>
+diff --git a/poc/nesting-check.cs b/poc/nesting-check.cs
+new file mode 100644
+index 0000000..107e272
+--- /dev/null
++++ b/poc/nesting-check.cs
+@@ -0,0 +1,69 @@
++#:project ../XafAIReportDesigner/XafAIReportDesigner.Module/XafAIReportDesigner.Module.csproj
++#:property PublishAot=false
++
++// DB-backed self-check for nested levels (RPT-018): every detail row in the database is printed,
++// and totals cover the rows above them. Read-only; needs the dev PostgreSQL (docker start xaf-postgres).
++// Run:  dotnet run poc/nesting-check.cs        (from the repo root)
++
++using System.Text;
++using System.Text.RegularExpressions;
++using DevExpress.DataAccess.ConnectionParameters;
++using DevExpress.XtraPrinting;
++using Npgsql;
++using XafAIReportDesigner.Module.Services;
++
++var schema = new ReflectionSchemaDiscoveryService(
++    typeof(XafAIReportDesigner.Module.Attributes.AIVisibleAttribute).Assembly).Schema;
++var parameters = new PostgreSqlConnectionParameters("localhost", 5432, "xafaireportdesigner", "xaf", "xaf123");
++using var db = new NpgsqlConnection("Host=localhost;Port=5432;Database=xafaireportdesigner;Username=xaf;Password=xaf123");
++db.Open();
++
++// Customers have several orders: the case that printed 60 of 150 rows.
++Check("Customers", "CustomersOrders",
++    items: """SELECT count(*) FROM "Customers" c JOIN "Orders" o ON o."CustomerId" = c."ID" JOIN "OrderItems" i ON i."OrderId" = o."ID" """,
++    middle: """SELECT count(*) FROM "Customers" c JOIN "Orders" o ON o."CustomerId" = c."ID" """,
++    masters: """SELECT count(*) FROM "Customers" """);
++// Some invoices have no orders: they keep their own page and print no blank order or item.
++Check("Invoices", "InvoicesOrders",
++    items: """SELECT count(*) FROM "Invoices" v JOIN "Orders" o ON o."InvoiceId" = v."ID" JOIN "OrderItems" i ON i."OrderId" = o."ID" """,
++    middle: """SELECT count(*) FROM "Invoices" v JOIN "Orders" o ON o."InvoiceId" = v."ID" """,
++    masters: """SELECT count(*) FROM "Invoices" """);
++
++Console.WriteLine("nesting-check: all assertions passed");
++return 0;
++
++void Check(string master, string relation, string items, string middle, string masters)
++{
++    var spec = new ReportSpec("Check", master, PagePerMasterRow: true,
++        [new FieldSpec("'MASTERROW'", null, null)],
++        [new LevelSpec(relation, [new FieldSpec("'MIDDLEROW'", null, null)], []),
++         new LevelSpec("OrdersOrderItems", [], [new ColumnSpec("'ITEMROW'", "Item", null, false)])],
++        [new TotalSpec("Items", "Count()", "TOTAL{0}")]);
++    using var report = ReportSpecTranslator.BuildReport(spec, schema, "nesting-check", parameters);
++    report.CreateDocument();
++    using var stream = new MemoryStream();
++    report.ExportToText(stream, new TextExportOptions { Encoding = Encoding.UTF8 });
++    var text = Encoding.UTF8.GetString(stream.ToArray());
++
++    int expectedItems = Scalar(items), expectedMasters = Scalar(masters);
++    Equal(expectedMasters, Count(text, "MASTERROW"), $"{master}: one block per master row");
++    Equal(Scalar(middle), Count(text, "MIDDLEROW"), $"{master}: every intermediate row printed");
++    Equal(expectedItems, Count(text, "ITEMROW"), $"{master}: every detail row printed");
++    Equal(expectedItems, Regex.Matches(text, @"TOTAL(\d+)").Sum(m => int.Parse(m.Groups[1].Value)), $"{master}: totals add up to every detail row");
++    Equal(expectedMasters, report.Pages.Count, $"{master}: one page per master row");
++}
++
++int Scalar(string sql)
++{
++    using var command = new NpgsqlCommand(sql, db);
++    return Convert.ToInt32(command.ExecuteScalar());
++}
++
++static int Count(string text, string marker) => Regex.Matches(text, marker).Count;
++
++static void Equal(int expected, int actual, string what)
++{
++    if (expected == actual) { Console.WriteLine($"  ok   {what} ({actual})"); return; }
++    Console.WriteLine($"  FAIL {what}: expected {expected}, got {actual}");
++    Environment.Exit(1);
++}
+diff --git a/poc/translator-check.cs b/poc/translator-check.cs
+index 1af1e9d..dbdbc86 100644
+--- a/poc/translator-check.cs
++++ b/poc/translator-check.cs
+@@ -1,4 +1,4 @@
+-#:package DevExpress.Reporting.Core@26.1.3
++#:package DevExpress.Reporting.Core@26.1.6
+ #:project ../XafAIReportDesigner/XafAIReportDesigner.Module/XafAIReportDesigner.Module.csproj
+ #:property PublishAot=false
+ 
+@@ -36,16 +36,24 @@ Assert(expressions.Contains("[OrderItemsProducts].[UnitPrice]"),
+     "over-qualified chain keeps its explicit relation (not rewritten into a parent round trip)", expressions);
+ Assert(!expressions.Any(e => e.Contains("[OrderItemsOrders].[OrdersOrderItems]")),
+     "no hop-by-hop rewrite into a collection lookup", expressions);
+-Assert(expressions.Contains("'Customer: ' + [InvoicesOrders].[OrdersCustomers].[CompanyName]"),
+-    "intermediate headerFields prefixed into the root band", expressions);
++Assert(expressions.Contains("'Customer: ' + [OrdersCustomers].[CompanyName]"),
++    "intermediate headerFields bind from their own level", expressions);
+ Assert(SchemaSqlDataSourceFactory.ValidateBindings(report, schema).Count == 0, "no binding issues", expressions);
+-var deep = report.Bands.OfType<DetailReportBand>().Single();
+-Assert(deep.PageBreak == PageBreak.AfterBand, "page break on the deep band", []);
++// RPT-018: one nested band per level, each with its absolute path and an explicit data source.
++var outer = report.Bands.OfType<DetailReportBand>().Single();
++var deep = outer.Bands.OfType<DetailReportBand>().Single();
++Assert(outer.DataMember == "Invoices.InvoicesOrders" && deep.DataMember == "Invoices.InvoicesOrders.OrdersOrderItems",
++    "levels are nested with absolute paths", [outer.DataMember, deep.DataMember]);
++Assert(outer.DataSource == report.DataSource && deep.DataSource == report.DataSource, "explicit DataSource on every level", []);
++Assert(!outer.ReportPrintOptions.PrintOnEmptyDataSource && !deep.ReportPrintOptions.PrintOnEmptyDataSource,
++    "a level without rows prints nothing", []);
++Assert(report.Bands.OfType<DetailBand>().Single().PageBreak == PageBreak.BeforeBandExceptFirstEntry,
++    "page break on the master row", []);
+ 
+ // 2. Master-only report: PagePerMasterRow must land on the root Detail band.
+ var flat = new ReportSpec("Flat", "Customers", true, [new FieldSpec("[CompanyName]", null, null)], [], []);
+ var flatReport = ReportSpecTranslator.BuildReport(flat, schema, "X", conn);
+-Assert(flatReport.Bands.OfType<DetailBand>().Single().PageBreak == PageBreak.AfterBand,
++Assert(flatReport.Bands.OfType<DetailBand>().Single().PageBreak == PageBreak.BeforeBandExceptFirstEntry,
+     "page break on root Detail when there are no levels", []);
+ 
+ // 3. Format literal containing an apostrophe.
+@@ -84,7 +92,7 @@ Assert(!ReportSpecTranslator.HasManualEdits(reloaded), "no manual edits after sa
+ int n = 0;
+ foreach (var c in reloaded.AllControls<XRControl>()) if (string.IsNullOrEmpty(c.Name)) c.Name = "auto" + (++n);
+ Assert(n > 0 && !ReportSpecTranslator.HasManualEdits(reloaded), "designer-assigned control names are not an edit", []);
+-var deepBand = reloaded.Bands.OfType<DetailReportBand>().Single();
++var deepBand = reloaded.Bands.OfType<DetailReportBand>().Single().Bands.OfType<DetailReportBand>().Single();
+ deepBand.FilterString = "[Quantity] > 1";
+ Assert(ReportSpecTranslator.HasManualEdits(reloaded), "detail band filter change is detected", []);
+ deepBand.FilterString = "";
