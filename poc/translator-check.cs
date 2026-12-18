@@ -1,4 +1,4 @@
-#:package DevExpress.Reporting.Core@26.1.3
+#:package DevExpress.Reporting.Core@26.2.3
 #:project ../XafAIReportDesigner/XafAIReportDesigner.Module/XafAIReportDesigner.Module.csproj
 #:property PublishAot=false
 

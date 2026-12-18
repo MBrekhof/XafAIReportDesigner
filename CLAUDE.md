@@ -9,7 +9,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Standalone WinForms AI-powered report designer built on DevExpress XtraReports 26.1. All AI
+Standalone WinForms AI-powered report designer built on DevExpress XtraReports 26.2. All AI
 runs through the **own pipeline** (Database ribbon → Generate from Prompt / Modify via AI) —
 any LLM via LLMTornado fills a report-spec JSON, the deterministic `ReportSpecTranslator`
 (Module) builds the XtraReport; ~4s per generation. The DevExpress AI CTP integration
@@ -87,9 +87,9 @@ There is no formal test suite.
 ## Tech Stack
 
 - .NET 10.0 (net10.0 / net10.0-windows)
-- DevExpress XtraReports 26.1.3 + LLMTornado (any-provider IChatClient)
-- DevExpress Persistent Base/BaseImpl.EFCore 26.1.3, DevExpress.Reporting.Core 26.1.3 (Module)
-- EF Core 8.0.18 + PostgreSQL (Npgsql 8)
+- DevExpress XtraReports 26.2.3 + LLMTornado (any-provider IChatClient)
+- DevExpress Persistent Base/BaseImpl.EFCore 26.2.3, DevExpress.Reporting.Core 26.2.3 (Module)
+- EF Core 10.0.16 + PostgreSQL (Npgsql 10) (DevExpress 26.2.3 needs EF Core >= 10.0.16)
 - Microsoft.Extensions.AI abstractions (via LlmTornado.Microsoft.Extensions.AI)
 
 ## Configuration

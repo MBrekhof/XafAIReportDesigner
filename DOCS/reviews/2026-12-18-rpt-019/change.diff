@@ -1,0 +1,155 @@
+diff --git a/CLAUDE.md b/CLAUDE.md
+index 2426341..399d1a7 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -9,7 +9,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
+ 
+ ## Project Overview
+ 
+-Standalone WinForms AI-powered report designer built on DevExpress XtraReports 26.1. All AI
++Standalone WinForms AI-powered report designer built on DevExpress XtraReports 26.2. All AI
+ runs through the **own pipeline** (Database ribbon → Generate from Prompt / Modify via AI) —
+ any LLM via LLMTornado fills a report-spec JSON, the deterministic `ReportSpecTranslator`
+ (Module) builds the XtraReport; ~4s per generation. The DevExpress AI CTP integration
+@@ -87,9 +87,9 @@ There is no formal test suite.
+ ## Tech Stack
+ 
+ - .NET 10.0 (net10.0 / net10.0-windows)
+-- DevExpress XtraReports 26.1.3 + LLMTornado (any-provider IChatClient)
+-- DevExpress Persistent Base/BaseImpl.EFCore 26.1.3, DevExpress.Reporting.Core 26.1.3 (Module)
+-- EF Core 8.0.18 + PostgreSQL (Npgsql 8)
++- DevExpress XtraReports 26.2.3 + LLMTornado (any-provider IChatClient)
++- DevExpress Persistent Base/BaseImpl.EFCore 26.2.3, DevExpress.Reporting.Core 26.2.3 (Module)
++- EF Core 10.0.16 + PostgreSQL (Npgsql 10) (DevExpress 26.2.3 needs EF Core >= 10.0.16)
+ - Microsoft.Extensions.AI abstractions (via LlmTornado.Microsoft.Extensions.AI)
+ 
+ ## Configuration
+diff --git a/README.md b/README.md
+index 25a4fd2..7410ec2 100644
+--- a/README.md
++++ b/README.md
+@@ -1,6 +1,6 @@
+ # XafAIReportDesigner
+ 
+-AI-powered report designer on DevExpress XtraReports 26.1, in two hosts — a **WinForms
++AI-powered report designer on DevExpress XtraReports 26.2, in two hosts — a **WinForms
+ desktop designer** and a **Blazor web designer** — sharing one engine. Reports are generated
+ and modified from natural-language prompts against a Northwind-style PostgreSQL data model
+ through an **own provider-agnostic AI pipeline** (any model via LLMTornado; ~4s per
+@@ -66,7 +66,7 @@ story in DOCS/DONE.md).
+ - PostgreSQL (a `postgres:17` container works; seed with `seed-postgres.sql`)
+ - OpenAI API key. Any capable model works (default `gpt-5.4-mini`; pick per generation via
+   the ribbon's Model dropdown).
+-- DevExpress 26.1 license (local NuGet feed)
++- DevExpress 26.2 license
+ 
+ ## Quick Start
+ 
+@@ -124,7 +124,7 @@ story in DOCS/DONE.md).
+ ## Tech Stack
+ 
+ - .NET 10.0 (`net10.0` / `net10.0-windows`; Web host: Blazor Interactive Server)
+-- DevExpress XtraReports 26.1.3 (+ `DevExpress.Blazor` and `DevExpress.Blazor.Reporting.JSBasedControls` on the web)
+-- EF Core 8.0.18 (entity model) + PostgreSQL (Npgsql 8; report storage is raw Npgsql)
++- DevExpress XtraReports 26.2.3 (+ `DevExpress.Blazor` and `DevExpress.Blazor.Reporting.JSBasedControls` on the web)
++- EF Core 10.0.16 (entity model) + PostgreSQL (Npgsql 10; report storage is raw Npgsql)
+ - LLMTornado + Microsoft.Extensions.AI — the pipeline talks to any provider through
+   `IChatClient`
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Module/XafAIReportDesigner.Module.csproj b/XafAIReportDesigner/XafAIReportDesigner.Module/XafAIReportDesigner.Module.csproj
+index e8e0392..a41b0ef 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Module/XafAIReportDesigner.Module.csproj
++++ b/XafAIReportDesigner/XafAIReportDesigner.Module/XafAIReportDesigner.Module.csproj
+@@ -9,16 +9,16 @@
+     <ImplicitUsings>enable</ImplicitUsings>
+   </PropertyGroup>
+   <ItemGroup>
+-    <PackageReference Include="DevExpress.Persistent.Base" Version="26.1.3" />
+-    <PackageReference Include="DevExpress.Persistent.BaseImpl.EFCore" Version="26.1.3" />
+-    <PackageReference Include="DevExpress.Reporting.Core" Version="26.1.3" />
++    <PackageReference Include="DevExpress.Persistent.Base" Version="26.2.3" />
++    <PackageReference Include="DevExpress.Persistent.BaseImpl.EFCore" Version="26.2.3" />
++    <PackageReference Include="DevExpress.Reporting.Core" Version="26.2.3" />
+     <PackageReference Include="Microsoft.Extensions.AI.Abstractions" Version="10.*" />
+-    <PackageReference Include="Microsoft.EntityFrameworkCore.Proxies" Version="8.0.18" />
+-    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="8.0.18">
++    <PackageReference Include="Microsoft.EntityFrameworkCore.Proxies" Version="10.0.16" />
++    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16">
+       <PrivateAssets>none</PrivateAssets>
+       <IncludeAssets>all</IncludeAssets>
+     </PackageReference>
+-    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="8.0.18" />
+-    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="8.*" />
++    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16" />
++    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.*" />
+   </ItemGroup>
+ </Project>
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/XafAIReportDesigner.ReportDesigner.csproj b/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/XafAIReportDesigner.ReportDesigner.csproj
+index d50d883..c9dea98 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/XafAIReportDesigner.ReportDesigner.csproj
++++ b/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/XafAIReportDesigner.ReportDesigner.csproj
+@@ -9,10 +9,10 @@
+   </PropertyGroup>
+ 
+   <ItemGroup>
+-    <PackageReference Include="DevExpress.Win.Design" Version="26.1.3" />
++    <PackageReference Include="DevExpress.Win.Design" Version="26.2.3" />
+     <PackageReference Include="LlmTornado" Version="*" />
+     <PackageReference Include="LlmTornado.Microsoft.Extensions.AI" Version="*" />
+-    <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="9.*" />
++    <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="10.*" />
+   </ItemGroup>
+ 
+   <ItemGroup>
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Web/XafAIReportDesigner.Web.csproj b/XafAIReportDesigner/XafAIReportDesigner.Web/XafAIReportDesigner.Web.csproj
+index 080f120..e23dce0 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Web/XafAIReportDesigner.Web.csproj
++++ b/XafAIReportDesigner/XafAIReportDesigner.Web/XafAIReportDesigner.Web.csproj
+@@ -7,9 +7,9 @@
+   </PropertyGroup>
+ 
+   <ItemGroup>
+-    <PackageReference Include="DevExpress.Blazor" Version="26.1.3" />
+-    <PackageReference Include="DevExpress.Blazor.Reporting.JSBasedControls" Version="26.1.3" />
+-    <PackageReference Include="DevExpress.AspNetCore.Reporting" Version="26.1.3" />
++    <PackageReference Include="DevExpress.Blazor" Version="26.2.3" />
++    <PackageReference Include="DevExpress.Blazor.Reporting.JSBasedControls" Version="26.2.3" />
++    <PackageReference Include="DevExpress.AspNetCore.Reporting" Version="26.2.3" />
+     <PackageReference Include="LlmTornado" Version="*" />
+     <PackageReference Include="LlmTornado.Microsoft.Extensions.AI" Version="*" />
+   </ItemGroup>
+diff --git a/poc/dump-layout.cs b/poc/dump-layout.cs
+index 4444b4d..2da2fdd 100644
+--- a/poc/dump-layout.cs
++++ b/poc/dump-layout.cs
+@@ -1,5 +1,5 @@
+-#:package Microsoft.EntityFrameworkCore@8.0.18
+-#:package Npgsql.EntityFrameworkCore.PostgreSQL@8.0.11
++#:package Microsoft.EntityFrameworkCore@10.0.16
++#:package Npgsql.EntityFrameworkCore.PostgreSQL@10.0.4
+ #:property PublishAot=false
+ 
+ using Microsoft.EntityFrameworkCore;
+diff --git a/poc/generate-poc.cs b/poc/generate-poc.cs
+index 078a471..426124e 100644
+--- a/poc/generate-poc.cs
++++ b/poc/generate-poc.cs
+@@ -1,7 +1,7 @@
+ #:package LlmTornado@*
+ #:package LlmTornado.Microsoft.Extensions.AI@*
+-#:package Npgsql@8.0.7
+-#:package DevExpress.Reporting.Core@26.1.3
++#:package Npgsql@10.0.4
++#:package DevExpress.Reporting.Core@26.2.3
+ #:project ../XafAIReportDesigner/XafAIReportDesigner.Module/XafAIReportDesigner.Module.csproj
+ #:property PublishAot=false
+ 
+diff --git a/poc/translator-check.cs b/poc/translator-check.cs
+index 00345de..7940c00 100644
+--- a/poc/translator-check.cs
++++ b/poc/translator-check.cs
+@@ -1,4 +1,4 @@
+-#:package DevExpress.Reporting.Core@26.1.3
++#:package DevExpress.Reporting.Core@26.2.3
+ #:project ../XafAIReportDesigner/XafAIReportDesigner.Module/XafAIReportDesigner.Module.csproj
+ #:property PublishAot=false
+ 

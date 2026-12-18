@@ -1,7 +1,7 @@
 #:package LlmTornado@*
 #:package LlmTornado.Microsoft.Extensions.AI@*
-#:package Npgsql@8.0.7
-#:package DevExpress.Reporting.Core@26.1.3
+#:package Npgsql@10.0.4
+#:package DevExpress.Reporting.Core@26.2.3
 #:project ../XafAIReportDesigner/XafAIReportDesigner.Module/XafAIReportDesigner.Module.csproj
 #:property PublishAot=false
 

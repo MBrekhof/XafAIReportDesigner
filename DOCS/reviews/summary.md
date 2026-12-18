@@ -3,3 +3,4 @@
 | Card | Rounds | Findings per round (B/S/A) | Taken / rejected | Wall time, tokens | Blind round found something | Most valuable catch |
 |---|---|---|---|---|---|---|
 | RPT-018 | 1 implementation | 0/1/1 | 2 / 0 | 3.4 min, 293,450 | not run | The page break on an empty detail band had no check; it now has one |
+| RPT-019 | 1 implementation | 0/1/1 | 2 / 0 | 5.1 min, 1,311,749 | not run | The one script that runs EF Core 10 had only been compiled; it has now been run |

@@ -1,6 +1,6 @@
 # XafAIReportDesigner
 
-AI-powered report designer on DevExpress XtraReports 26.1, in two hosts — a **WinForms
+AI-powered report designer on DevExpress XtraReports 26.2, in two hosts — a **WinForms
 desktop designer** and a **Blazor web designer** — sharing one engine. Reports are generated
 and modified from natural-language prompts against a Northwind-style PostgreSQL data model
 through an **own provider-agnostic AI pipeline** (any model via LLMTornado; ~4s per
@@ -66,7 +66,7 @@ story in DOCS/DONE.md).
 - PostgreSQL (a `postgres:17` container works; seed with `seed-postgres.sql`)
 - OpenAI API key. Any capable model works (default `gpt-5.4-mini`; pick per generation via
   the ribbon's Model dropdown).
-- DevExpress 26.1 license (local NuGet feed)
+- DevExpress 26.2 license
 
 ## Quick Start
 
@@ -124,7 +124,7 @@ story in DOCS/DONE.md).
 ## Tech Stack
 
 - .NET 10.0 (`net10.0` / `net10.0-windows`; Web host: Blazor Interactive Server)
-- DevExpress XtraReports 26.1.3 (+ `DevExpress.Blazor` and `DevExpress.Blazor.Reporting.JSBasedControls` on the web)
-- EF Core 8.0.18 (entity model) + PostgreSQL (Npgsql 8; report storage is raw Npgsql)
+- DevExpress XtraReports 26.2.3 (+ `DevExpress.Blazor` and `DevExpress.Blazor.Reporting.JSBasedControls` on the web)
+- EF Core 10.0.16 (entity model) + PostgreSQL (Npgsql 10; report storage is raw Npgsql)
 - LLMTornado + Microsoft.Extensions.AI — the pipeline talks to any provider through
   `IChatClient`

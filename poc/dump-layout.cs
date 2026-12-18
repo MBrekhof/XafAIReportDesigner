@@ -1,5 +1,5 @@
-#:package Microsoft.EntityFrameworkCore@8.0.18
-#:package Npgsql.EntityFrameworkCore.PostgreSQL@8.0.11
+#:package Microsoft.EntityFrameworkCore@10.0.16
+#:package Npgsql.EntityFrameworkCore.PostgreSQL@10.0.4
 #:property PublishAot=false
 
 using Microsoft.EntityFrameworkCore;
