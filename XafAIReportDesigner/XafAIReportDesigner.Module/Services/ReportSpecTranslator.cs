@@ -4,6 +4,8 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using DevExpress.Data.Filtering;
 using DevExpress.DataAccess.ConnectionParameters;
+using DevExpress.DataAccess.Sql;
+using DevExpress.XtraReports.Parameters;
 using DevExpress.XtraReports.UI;
 
 namespace XafAIReportDesigner.Module.Services
@@ -46,7 +48,7 @@ JSON shape:
     }
   ],
   "totals": [ {"label": string, "per": string|null, "expression": string, "format": string|null} ]   // "per": the rows that each get their own total, see the rule below
-  "omitted": [string]                // EVERY part of the request this spec cannot deliver, in the user's language, e.g. "sorting by date". [] when everything is in. Never drop a requested part silently
+  "omitted": [string]                // what the user ASKED FOR and will not find in the printed report, each in a few words of the user's language. Usually []. Never drop a requested part silently, never list something the user did not ask for, no remarks on how you built it
 }
 
 What a spec cannot do (list such requests in omitted): sorting, grouping, subtotals per period, filtering the rows of a level or filtering on related views, charts, data that is not in the schema below.
@@ -113,12 +115,22 @@ Expression rules (DevExpress criteria language):
             var sb = new System.Text.StringBuilder();
             sb.Append(report.DataMember).Append('|').Append(report.FilterString).Append('|');
             // Only when present: reports from before RPT-022 have neither and keep their fingerprint.
-            if (SchemaSqlDataSourceFactory.MasterQuery(report)?.FilterString is { Length: > 0 } filter)
-                sb.Append("filter:").Append(filter).Append('|');
-            foreach (var parameter in report.Parameters)
-                sb.Append("parameter:").Append(parameter.Name).Append(':').Append(parameter.Description).Append('|');
+            foreach (var query in (report.DataSource as SqlDataSource)?.Queries.OfType<SelectQuery>() ?? [])
+                if (!string.IsNullOrEmpty(query.FilterString))
+                    sb.Append("filter:").Append(query.Name).Append(':').Append(query.FilterString).Append('|');
+            foreach (var p in report.Parameters)
+            {
+                sb.Append(FormattableString.Invariant($"parameter:{p.Name}:{p.Description}:{p.Type}:{p.Value}:{p.Visible}:{p.MultiValue}:{p.AllowNull}:"));
+                if (p.ValueSourceSettings is DynamicListLookUpSettings list)
+                    sb.Append(FormattableString.Invariant($"{list.DataMember}:{list.ValueMember}:{list.DisplayMember}:{list.FilterString}"));
+                else
+                    sb.Append(p.ValueSourceSettings?.GetType().Name);
+                sb.Append('|');
+            }
             foreach (var control in report.AllControls<XRControl>())
             {
+                // The web designer adds these on every save; what someone puts in them still counts.
+                if (control is TopMarginBand or BottomMarginBand) continue;
                 var b = control.BoundsF;
                 sb.Append(control.GetType().Name).Append(':')
                   .Append(FormattableString.Invariant($"{b.X},{b.Y},{b.Width},{b.Height}"))
@@ -438,7 +450,10 @@ Expression rules (DevExpress criteria language):
         {
             if (string.IsNullOrWhiteSpace(total.Per)) return spec.Levels.Count - 2;
             if (total.Per == spec.MasterView) return -1;
-            var owner = levels.FindIndex(l => l.Level.Relation == total.Per);
+            // Models also write the view ("Orders") for the relation that lists it ("CustomersOrders").
+            var owner = levels.FindIndex(l => l.Level.Relation == total.Per || l.Entity == total.Per);
+            // One level: whatever "per" says, only the master row can own the total.
+            if (owner == 0 && levels.Count == 1) return -1;
             // Guessing would print a wrong total without a warning; the pipeline rolls again instead.
             if (owner < 0 || owner == levels.Count - 1) throw new InvalidOperationException(
                 $"Total '{total.Label}': \"per\" is '{total.Per}', which is neither the master view nor a level above the innermost one.");

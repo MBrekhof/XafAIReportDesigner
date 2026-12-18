@@ -180,6 +180,18 @@ Assert(pickedFilter == "[Orders.ShipCity] <> 'x.[y]' And [Orders.Freight] > 5 An
 Assert(Issues(picked with { Filter = "[OrdersCustomers].[Country] = 'Germany'" }).Any(i => i.StartsWith("filter:")), "a filter on a related view is reported", []);
 Assert(Issues(picked with { Filter = "[OrdersOrderItems].Count() > 1" }).Any(i => i.StartsWith("filter:")), "a filter with an aggregate is reported", []);
 Fails(picked with { Filter = "[Freight] >" }, "does not parse");
+Assert(Issues(picked with { Totals = [new TotalSpec("T", "Sum([Quantity])", null, "OrdersOrderItems")] }).Count == 0, "one level: a total per that level is per master row", []);
+ReportSpec Per(string per) => new("P", "Customers", true, [], [new LevelSpec("CustomersOrders", [], []), new LevelSpec("OrdersOrderItems", [], [new ColumnSpec("[Quantity]", "q", null, true)])],
+    [new TotalSpec("T", "Sum([Quantity])", null, per)]);
+string Layout(ReportSpec s)
+{
+    using var ms = new MemoryStream();
+    ReportSpecTranslator.BuildReport(s, schema, "X", conn).SaveLayoutToXml(ms);
+    return System.Text.RegularExpressions.Regex.Replace(System.Text.Encoding.UTF8.GetString(ms.ToArray()), "Base64=\"[^\"]*\"", "");
+}
+Assert(Layout(Per("Orders")) == Layout(Per("CustomersOrders")) && Layout(Per("Orders")) != Layout(Per("Customers")), "a total per view name is a total per the relation that lists it", []);
+Fails(Per("OrdersOrderItems"), "\"per\"");
+Fails(Per("OrderItems"), "\"per\"");
 Fails(picked with { Parameter = new ParameterSpec("Nope", null) }, "'Nope'");
 Assert(((DevExpress.DataAccess.Sql.SqlDataSource)ReportSpecTranslator.BuildReport(parentRow, schema, "X", conn).DataSource).Queries.Count == schema.Entities.Count,
     "a parent-row path keeps every view", []);
@@ -194,6 +206,28 @@ using (var ms = new MemoryStream())
     Assert(!ReportSpecTranslator.HasManualEdits(again), "filter and parameter survive a save/load round trip", []);
     SchemaSqlDataSourceFactory.MasterQuery(again).FilterString = "[Orders.Freight] > 6";
     Assert(ReportSpecTranslator.HasManualEdits(again), "a changed query filter is a manual edit", []);
+}
+foreach (var column in new[] { "OrderDate", "Freight", "Status", "ShipCity" })
+{
+    ParameterEdit(column, "nothing", false, p => { });
+    ParameterEdit(column, "margin bands of the web designer", false, p => { p.Report.Bands.Add(new TopMarginBand()); p.Report.Bands.Add(new BottomMarginBand()); });
+    ParameterEdit(column, "a label in the margin", true, p => { p.Report.Bands.Add(new TopMarginBand()); p.Report.Bands[BandKind.TopMargin].Controls.Add(new XRLabel { Text = "x" }); });
+    ParameterEdit(column, "its type", true, p => p.P.Type = typeof(Guid));
+    ParameterEdit(column, "its value list", true, p => ((DevExpress.XtraReports.Parameters.DynamicListLookUpSettings)p.P.ValueSourceSettings).ValueMember = "Other");
+    ParameterEdit(column, "no value list", true, p => p.P.ValueSourceSettings = null);
+    ParameterEdit(column, "hidden", true, p => p.P.Visible = false);
+}
+void ParameterEdit(string column, string what, bool edited, Action<(DevExpress.XtraReports.Parameters.Parameter P, XtraReport Report)> edit)
+{
+    var report = ReportSpecTranslator.BuildReport(picked with { Parameter = new ParameterSpec(column, null) }, schema, "X", conn);
+    ReportSpecTranslator.AttachSpec(report, "{}", "p");
+    using var saved = new MemoryStream();
+    report.SaveLayoutToXml(saved);
+    saved.Position = 0;
+    var loaded = new XtraReport();
+    loaded.LoadLayoutFromXml(saved);
+    edit((loaded.Parameters[0], loaded));
+    Assert(ReportSpecTranslator.HasManualEdits(loaded) == edited, $"parameter {column}, changed: {what}", []);
 }
 var chatty = ReportSpecTranslator.ParseSpec("""Here it is: ```json {"masterView":"Orders","filter":" ","omitted":["sorting",""]} ``` Enjoy.""");
 Assert(chatty is { MasterView: "Orders", Filter: null, Omitted: ["sorting"] }, "ParseSpec ignores text around the JSON and empty entries", []);

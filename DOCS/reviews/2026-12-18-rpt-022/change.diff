@@ -1,0 +1,459 @@
+diff --git a/README.md b/README.md
+index f2eddc9..edb7171 100644
+--- a/README.md
++++ b/README.md
+@@ -106,11 +106,15 @@ story in DOCS/DONE.md).
+ 
+ - The own pipeline's spec covers title/master fields/nested levels/columns/totals — the common
+   report shapes. Exotic layouts (cross-tabs, charts, side-by-side subreports) are not in the
+-  spec yet; extend `ReportSpec` + `ReportSpecTranslator` as needs appear. Only the innermost
++  spec yet; extend `ReportSpec` + `ReportSpecTranslator` as needs appear. The model lists what it
++  had to leave out, and both hosts show that after generating. Only the innermost
+   level renders as a table; intermediate levels print their fields once per row. A total says
+   which rows it is for (`per`: each invoice, or each order). Only a plain list has totals over the whole report.
+ - Modify via AI rebuilds from the spec: designer edits are detected (see Features) but not
+   merged back into the spec. Font/colour-only edits are not detected.
++- A report can have one filter and one value to choose when it opens ("orders of a country I
++  pick"). Both work on the report's main table only, and an enum shows its number in the pick
++  list. The database applies them to that table; related tables are still loaded whole.
+ - Keep prompts free of data semantics that contradict the schema (e.g. discount formulas) —
+   newer models refuse on contradictions, older ones silently pick a side.
+ - Web host: no authentication; Windows hosting only for now (report rendering uses
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportSpecTranslator.cs b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportSpecTranslator.cs
+index 6b08eec..df15593 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportSpecTranslator.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportSpecTranslator.cs
+@@ -9,7 +9,10 @@ using DevExpress.XtraReports.UI;
+ namespace XafAIReportDesigner.Module.Services
+ {
+     public record ReportSpec(string Title, string MasterView, bool PagePerMasterRow,
+-        List<FieldSpec> MasterFields, List<LevelSpec> Levels, List<TotalSpec> Totals);
++        List<FieldSpec> MasterFields, List<LevelSpec> Levels, List<TotalSpec> Totals,
++        string? Filter = null, ParameterSpec? Parameter = null, List<string>? Omitted = null);
++    /// <summary>One value the user picks when the report opens, compared for equality with a column of the master view.</summary>
++    public record ParameterSpec(string Column, string? Label);
+     public record FieldSpec(string Expression, string? Label, string? Format);
+     public record LevelSpec(string Relation, List<FieldSpec> HeaderFields, List<ColumnSpec> Columns);
+     public record ColumnSpec(string Expression, string Header, string? Format, bool RightAlign);
+@@ -31,6 +34,8 @@ JSON shape:
+ {
+   "title": string,
+   "masterView": string,              // the view the report iterates (one page/section per row)
++  "filter": string|null,             // which master rows: a condition on masterView's OWN columns, applied in the database, e.g. "[ShipCountry] = 'Germany' And [OrderDate] >= #2024-01-31#" or "[OrderDate] >= AddDays(LocalDateTimeToday(), -30)". Enum columns compare with their number. Null for all rows
++  "parameter": {"column": string, "label": string} | null,   // ONE value the user picks each time the report opens, compared for equality with this masterView column, e.g. {"column": "Country", "label": "Country"}. Use it instead of a fixed value when the user wants to choose. Combined with filter by And
+   "pagePerMasterRow": bool,
+   "masterFields": [ {"expression": string, "label": string|null, "format": string|null} ],
+   "levels": [                        // nested one-to-many drill-downs, outermost first; one entry per one-to-many step, also for a step that shows nothing itself (Invoices to OrderItems = InvoicesOrders, then OrdersOrderItems)
+@@ -41,8 +46,11 @@ JSON shape:
+     }
+   ],
+   "totals": [ {"label": string, "per": string|null, "expression": string, "format": string|null} ]   // "per": the rows that each get their own total, see the rule below
++  "omitted": [string]                // EVERY part of the request this spec cannot deliver, in the user's language, e.g. "sorting by date". [] when everything is in. Never drop a requested part silently
+ }
+ 
++What a spec cannot do (list such requests in omitted): sorting, grouping, subtotals per period, filtering the rows of a level or filtering on related views, charts, data that is not in the schema below.
++
+ Expression rules (DevExpress criteria language):
+ - masterFields may use ONLY columns of the master view, e.g. [InvoiceNumber], or functions over them: FormatString('{0:d}', [InvoiceDate]).
+ - headerFields/columns of a level use that level's entity columns, and lookups via relation names: [OrdersCustomers].[CompanyName].
+@@ -104,6 +112,11 @@ Expression rules (DevExpress criteria language):
+         {
+             var sb = new System.Text.StringBuilder();
+             sb.Append(report.DataMember).Append('|').Append(report.FilterString).Append('|');
++            // Only when present: reports from before RPT-022 have neither and keep their fingerprint.
++            if (SchemaSqlDataSourceFactory.MasterQuery(report)?.FilterString is { Length: > 0 } filter)
++                sb.Append("filter:").Append(filter).Append('|');
++            foreach (var parameter in report.Parameters)
++                sb.Append("parameter:").Append(parameter.Name).Append(':').Append(parameter.Description).Append('|');
+             foreach (var control in report.AllControls<XRControl>())
+             {
+                 var b = control.BoundsF;
+@@ -128,17 +141,17 @@ Expression rules (DevExpress criteria language):
+         /// Parses the LLM response into a spec; returns null if it is not valid JSON of the
+         /// required shape. A positional record deserializes "{}" without complaint (every
+         /// member null), so the shape is checked here rather than letting BuildReport NRE.
+-        /// Missing collections become empty; a missing masterView is a parse failure.
++        /// Missing collections become empty; a missing masterView is a parse failure. Text around
++        /// the JSON object (fences, a sentence before it) is ignored.
+         /// </summary>
+         public static ReportSpec? ParseSpec(string rawResponse)
+         {
+-            var text = rawResponse.Trim();
+-            if (text.StartsWith("```"))
+-                text = text.Trim('`').Replace("json\n", "").Trim();
++            var (start, end) = (rawResponse.IndexOf('{'), rawResponse.LastIndexOf('}'));
++            if (start < 0 || end < start) return null;
+             ReportSpec? spec;
+             try
+             {
+-                spec = JsonSerializer.Deserialize<ReportSpec>(text,
++                spec = JsonSerializer.Deserialize<ReportSpec>(rawResponse[start..(end + 1)],
+                     new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+             }
+             catch (JsonException)
+@@ -161,6 +174,9 @@ Expression rules (DevExpress criteria language):
+             return spec with
+             {
+                 Title = spec.Title ?? "",
++                Filter = string.IsNullOrWhiteSpace(spec.Filter) ? null : spec.Filter,
++                Parameter = string.IsNullOrWhiteSpace(spec.Parameter?.Column) ? null : spec.Parameter,
++                Omitted = (spec.Omitted ?? []).Where(o => !string.IsNullOrWhiteSpace(o)).ToList(),
+                 MasterFields = masterFields,
+                 Levels = levels.Select(l => l with
+                 {
+@@ -180,11 +196,8 @@ Expression rules (DevExpress criteria language):
+             var tableLevel = spec.Levels.FindLastIndex(l => l.Columns.Count > 0);
+             if (tableLevel >= 0) spec = spec with { Levels = spec.Levels.Take(tableLevel + 1).ToList() };
+ 
+-            var report = new XtraReport
+-            {
+-                DataSource = SchemaSqlDataSourceFactory.Create(schema, connectionName, connectionParams),
+-                DataMember = spec.MasterView,
+-            };
++            var dataSource = SchemaSqlDataSourceFactory.Create(schema, connectionName, connectionParams);
++            var report = new XtraReport { DataSource = dataSource, DataMember = spec.MasterView };
+ 
+             var header = new ReportHeaderBand { HeightF = 40 };
+             header.Controls.Add(new XRLabel
+@@ -273,17 +286,31 @@ Expression rules (DevExpress criteria language):
+                 bands.Add(band);
+             }
+ 
++            // The views the report reads; the others leave the data source below (RPT-022).
++            var views = new HashSet<string> { spec.MasterView };
++            var readsParentRow = false;
++            foreach (var field in rootFields) Use(field.Expression, spec.MasterView);
++            foreach (var (level, entity) in levels)
++            {
++                views.Add(entity);
++                foreach (var expression in level.HeaderFields.Select(f => f.Expression).Concat(level.Columns.Select(c => c.Expression)))
++                    Use(expression, entity);
++            }
++
+             // A total per row of level N (-1 is the master row) sits in the footer of the band below it.
+             if (levels.Count > 0)
+                 foreach (var group in totals.GroupBy(t => OwnerLevel(t, spec, levels)))
+-                    bands[group.Key + 1].Bands.Add(TotalsBand(new GroupFooterBand(), group
+-                        .Select(t => t with { Expression = TotalExpression(t.Expression, group.Key, spec.MasterView, levels, relations) })
+-                        .ToList(), PageWidth));
++                {
++                    var rows = group.Select(t => t with { Expression = TotalExpression(t.Expression, group.Key, spec.MasterView, levels, relations) }).ToList();
++                    foreach (var total in rows) Use(total.Expression, levels[group.Key + 1].Entity);
++                    bands[group.Key + 1].Bands.Add(TotalsBand(new GroupFooterBand(), rows, PageWidth));
++                }
+             else if (totals.Count > 0)
+             {
+                 // No level to total per: the totals cover all master rows.
+                 if (totals.FirstOrDefault(t => !string.IsNullOrWhiteSpace(t.Per) && t.Per != spec.MasterView) is TotalSpec unknown)
+                     throw new InvalidOperationException($"Total '{unknown.Label}': \"per\" is '{unknown.Per}', but the report has no levels.");
++                foreach (var total in totals) Use(total.Expression, spec.MasterView);
+                 report.Bands.Add(TotalsBand(new ReportFooterBand(), totals, PageWidth));
+             }
+ 
+@@ -291,7 +318,21 @@ Expression rules (DevExpress criteria language):
+                 // On the master row itself: a level that prints nothing cannot carry the break.
+                 rootDetail.PageBreak = PageBreak.BeforeBandExceptFirstEntry;
+ 
++            if (!readsParentRow) SchemaSqlDataSourceFactory.KeepOnly(dataSource, views);
++            SchemaSqlDataSourceFactory.SelectMasterRows(report, schema, spec.Filter, spec.Parameter);
+             return report;
++
++            void Use(string expression, string entity)
++            {
++                // The walk skips ^ paths (the parent row), so what they read is not known: keep every view.
++                readsParentRow |= expression.Contains('^');
++                foreach (var p in FieldPathRewriter.Paths(expression, entity, relations))
++                {
++                    var view = p.Entity;
++                    foreach (var segment in p.Path.Split('.'))
++                        if (relations.TryGetValue((view, segment), out var next)) views.Add(view = next);
++                }
++            }
+         }
+ 
+         /// <summary>A master field as a table column; numbers, recognized by their format, align right.</summary>
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/SchemaSqlDataSourceFactory.cs b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/SchemaSqlDataSourceFactory.cs
+index 9ece644..449c0ec 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/SchemaSqlDataSourceFactory.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/SchemaSqlDataSourceFactory.cs
+@@ -4,6 +4,7 @@ using System.Linq;
+ using DevExpress.Data.Filtering;
+ using DevExpress.DataAccess.ConnectionParameters;
+ using DevExpress.DataAccess.Sql;
++using DevExpress.XtraReports.Parameters;
+ using DevExpress.XtraReports.UI;
+ 
+ namespace XafAIReportDesigner.Module.Services
+@@ -56,6 +57,73 @@ namespace XafAIReportDesigner.Module.Services
+             return dataSource;
+         }
+ 
++        /// <summary>Removes the queries and relations of the views a report does not read.</summary>
++        public static void KeepOnly(SqlDataSource dataSource, ISet<string> views)
++        {
++            foreach (var relation in dataSource.Relations.Where(r => !views.Contains(r.MasterQueryName) || !views.Contains(r.DetailQueryName)).ToList())
++                dataSource.Relations.Remove(relation);
++            foreach (var query in dataSource.Queries.Where(q => !views.Contains(q.Name)).ToList())
++                dataSource.Queries.Remove(query);
++        }
++
++        /// <summary>The query behind the report's own rows; null for a report without our kind of data source.</summary>
++        public static SelectQuery MasterQuery(XtraReport report) =>
++            (report.DataSource as SqlDataSource)?.Queries.FirstOrDefault(q => q.Name == report.DataMember) as SelectQuery;
++
++        /// <summary>
++        /// Puts the spec's filter and parameter in the master query, so the database selects the rows.
++        /// ponytail: the other views are still loaded whole. Fine for this database; WLNCentral's copy
++        /// joins every query back to the filtered master, port that when a view gets too big to load.
++        /// </summary>
++        public static void SelectMasterRows(XtraReport report, SchemaInfo schema, string filter, ParameterSpec parameter)
++        {
++            if (filter == null && parameter == null) return;
++            var view = report.DataMember;
++            var query = MasterQuery(report) ?? throw new InvalidOperationException($"'{view}' is not a view of the schema.");
++            var relations = BuildRelationMap(schema);
++            CriteriaOperator condition = null;
++            if (filter != null)
++            {
++                // A select query names its columns [View.Column]; the spec writes them bare, or sometimes like that.
++                try { condition = CriteriaOperator.Parse(filter); }
++                catch (DevExpress.Data.Filtering.Exceptions.CriteriaParserException ex)
++                { throw new InvalidOperationException($"The filter does not parse: {filter}", ex); }
++                condition = FieldPathRewriter.Rewrite(condition, view, relations,
++                    p => p.Path.StartsWith(view + ".") ? p.Path : view + "." + p.Path);
++            }
++            if (parameter == null) { query.FilterString = condition.ToString(); return; }
++
++            var name = parameter.Column.Split('.')[^1].Trim('[', ']', ' ');
++            var column = schema.Entities.First(e => e.TableName == view).Properties
++                .FirstOrDefault(p => p.ColumnName.Equals(name, StringComparison.OrdinalIgnoreCase))
++                ?? throw new InvalidOperationException($"Parameter: '{parameter.Column}' is not a column of {view}.");
++            var type = Nullable.GetUnderlyingType(column.ClrType) ?? column.ClrType;
++            if (type.IsEnum) type = typeof(int); // stored as a number; the pick list shows the number too
++
++            var field = new OperandProperty(view + "." + column.ColumnName);
++            var parameterName = "p" + column.ColumnName;
++            query.Parameters.Add(new QueryParameter(parameterName, typeof(DevExpress.DataAccess.Expression),
++                new DevExpress.DataAccess.Expression("?" + parameterName, type)));
++            query.FilterString = CriteriaOperator.And(condition, new BinaryOperator(field, new OperandParameter(parameterName), BinaryOperatorType.Equal)).ToString();
++
++            // The pick list: the values the filter leaves, without the parameter itself.
++            var choices = SelectQueryFluentBuilder.AddTable(view).SelectColumn(column.ColumnName).SortBy(column.ColumnName).Build(view + "Choices");
++            choices.Distinct = true;
++            choices.FilterString = CriteriaOperator.And(condition, new NotOperator(new NullOperator(field))).ToString();
++            var dataSource = (SqlDataSource)report.DataSource;
++            dataSource.Queries.Add(choices);
++            report.Parameters.Add(new Parameter
++            {
++                Name = parameterName,
++                Description = string.IsNullOrWhiteSpace(parameter.Label) ? column.ColumnName : parameter.Label,
++                Type = type,
++                ValueSourceSettings = new DynamicListLookUpSettings
++                {
++                    DataSource = dataSource, DataMember = choices.Name, ValueMember = column.ColumnName, DisplayMember = column.ColumnName,
++                },
++            });
++        }
++
+         /// <summary>
+         /// Expression rules + the relation list for the data source built by <see cref="Create"/>,
+         /// appended to the AI schema so spec expressions match by construction. Band layout is
+@@ -95,6 +163,15 @@ namespace XafAIReportDesigner.Module.Services
+             var foreignKeys = ForeignKeys(schema).Select(f => (f.OwnerTable, f.FkColumn)).ToHashSet();
+ 
+             ValidateBands(report.Bands, ResolveContext(report.DataMember, relations, columns, issues, "report"));
++            if (MasterQuery(report)?.FilterString is { Length: > 0 } filter)
++                FieldPathRewriter.Rewrite(filter, report.DataMember, relations, p =>
++                {
++                    // [View.Column] and nothing else: this becomes the WHERE of one table.
++                    var name = p.Path.StartsWith(report.DataMember + ".") ? p.Path[(report.DataMember.Length + 1)..] : p.Path;
++                    if (p.InAggregate || p.IsCollection || !columns[report.DataMember].Contains(name))
++                        issues.Add($"filter: [{name}] is not a column of {report.DataMember} — a filter can only use the master view's own columns.");
++                    return p.Path;
++                });
+             return issues;
+ 
+             void ValidateBands(BandCollection bands, string contextEntity)
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/SpecPipeline.cs b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/SpecPipeline.cs
+index 5edfcdc..dcc083b 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/SpecPipeline.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/SpecPipeline.cs
+@@ -5,7 +5,8 @@ using Microsoft.Extensions.AI;
+ 
+ namespace XafAIReportDesigner.Module.Services
+ {
+-    public record SpecPipelineResult(XtraReport? Report, string? SpecJson, IReadOnlyList<string>? Issues);
++    /// <param name="Omitted">What the model says it could not build of the request: show it, the report looks complete without it.</param>
++    public record SpecPipelineResult(XtraReport? Report, string? SpecJson, IReadOnlyList<string>? Issues, IReadOnlyList<string>? Omitted = null);
+ 
+     /// <summary>
+     /// Host-agnostic own-pipeline loop shared by the WinForms and Web designers:
+@@ -76,7 +77,7 @@ namespace XafAIReportDesigner.Module.Services
+ 
+             var specJson = System.Text.Json.JsonSerializer.Serialize(bestSpec);
+             ReportSpecTranslator.AttachSpec(best, specJson, promptToEmbed);
+-            return new SpecPipelineResult(best, specJson, bestIssues);
++            return new SpecPipelineResult(best, specJson, bestIssues, bestSpec.Omitted);
+         }
+     }
+ }
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/AIReportDesignerForm.cs b/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/AIReportDesignerForm.cs
+index cbba430..fae4f5e 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/AIReportDesignerForm.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/AIReportDesignerForm.cs
+@@ -221,6 +221,11 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
+                     (bestIssues.Count > 12 ? $"\n… and {bestIssues.Count - 12} more" : ""),
+                     title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+             }
++            if (result.Omitted is { Count: > 0 } omitted)
++            {
++                MessageBox.Show("Not in the report:\n\n- " + string.Join("\n- ", omitted),
++                    title, MessageBoxButtons.OK, MessageBoxIcon.Information);
++            }
+             OpenReport(best);
+             return best;
+         }
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Web/Components/Shared/AiRunPanel.razor b/XafAIReportDesigner/XafAIReportDesigner.Web/Components/Shared/AiRunPanel.razor
+index ffd8399..c61121e 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Web/Components/Shared/AiRunPanel.razor
++++ b/XafAIReportDesigner/XafAIReportDesigner.Web/Components/Shared/AiRunPanel.razor
+@@ -52,6 +52,13 @@
+                 @foreach (var issue in _result.Issues) { <li>@issue</li> }
+             </ul>
+         }
++        @if (_result.Omitted is { Count: > 0 } omitted)
++        {
++            <p class="issues" style="padding-left:0" id="omitted">⚠ Not in the report:</p>
++            <ul class="issues">
++                @foreach (var part in omitted) { <li>@part</li> }
++            </ul>
++        }
+         <div class="row">
+             @if (_result.Success)
+             {
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Web/Services/AIReportService.cs b/XafAIReportDesigner/XafAIReportDesigner.Web/Services/AIReportService.cs
+index 78934a6..a26fcac 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Web/Services/AIReportService.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Web/Services/AIReportService.cs
+@@ -10,7 +10,8 @@ using XafAIReportDesigner.Module.Services;
+ namespace XafAIReportDesigner.Web.Services;
+ 
+ /// <summary>SavedAs is the name the layout landed under (differs from the request when Modify preserved an edited report).</summary>
+-public record AIReportResult(bool Success, string Message, IReadOnlyList<string> Issues, string? SavedAs = null);
++public record AIReportResult(bool Success, string Message, IReadOnlyList<string> Issues, string? SavedAs = null,
++    IReadOnlyList<string>? Omitted = null);
+ 
+ /// <summary>Web front for the own pipeline: generate/modify a report and save it to ReportDataV2.</summary>
+ public sealed class AIReportService(
+@@ -96,7 +97,7 @@ public sealed class AIReportService(
+         var issues = result.Issues ?? [];
+         return new AIReportResult(true,
+             issues.Count == 0 ? $"'{savedAs}' saved." : $"'{savedAs}' saved with {issues.Count} unresolved binding(s).",
+-            issues, savedAs);
++            issues, savedAs, result.Omitted);
+     }
+ 
+     private static string Persist(ReportDataV2Store store, XtraReport report, string name, bool insert)
+diff --git a/poc/nesting-check.cs b/poc/nesting-check.cs
+index bf890b9..2a31121 100644
+--- a/poc/nesting-check.cs
++++ b/poc/nesting-check.cs
+@@ -100,6 +100,47 @@ using (var listReport = ReportSpecTranslator.BuildReport(orderList, schema, "nes
+     if (args.Length > 0) listReport.ExportToPdf(args[0]);
+ }
+ 
++// RPT-022: the database applies the filter and the picked value, also after save and load.
++const string SqlFilter = """WHERE o."Freight" >= 20 AND o."OrderDate" >= '2024-03-01' AND o."ShipCountry" = 'Germany'""";
++var chosen = new ReportSpec("Picked", "Orders", true, [new FieldSpec("'MASTERROW'", null, null)],
++    [new LevelSpec("OrdersOrderItems", [], [new ColumnSpec("'ITEMROW'", "Item", null, false), new ColumnSpec("[OrderItemsProducts].[Name]", "Product", null, false)])],
++    [new TotalSpec("", "Sum([Quantity])", "SUM{0:0.0000}", "Orders")],
++    "[Freight] >= 20 And [OrderDate] >= #2024-03-01#", new ParameterSpec("ShipCountry", "Country"));
++using (var built = ReportSpecTranslator.BuildReport(chosen, schema, "nesting-check", parameters))
++using (var layout = new MemoryStream())
++using (var loaded = new DevExpress.XtraReports.UI.XtraReport())
++{
++    built.SaveLayoutToXml(layout);
++    layout.Position = 0;
++    loaded.LoadLayoutFromXml(layout);
++    foreach (var report in new[] { built, loaded })
++    {
++        var name = report == built ? "picked" : "picked, after save and load";
++        var sources = DevExpress.XtraReports.DataSourceManager.GetDataSources(report, includeSubReports: true).OfType<DevExpress.DataAccess.Sql.SqlDataSource>().Distinct().ToList();
++        foreach (var source in sources) source.ConnectionParameters = parameters;
++        report.RequestParameters = false;
++        report.Parameters[0].Value = "Germany";
++        var text = Print(report);
++        Equal(Scalar($"""SELECT count(*) FROM "Orders" o {SqlFilter}"""), Count(text, "MASTERROW"), $"{name}: only the selected rows");
++        Equal(Scalar($"""SELECT count(*) FROM "Orders" o JOIN "OrderItems" i ON i."OrderId" = o."ID" {SqlFilter}"""), Count(text, "ITEMROW"), $"{name}: only their details");
++        Amounts($"""SELECT sum(i."Quantity") FROM "Orders" o JOIN "OrderItems" i ON i."OrderId" = o."ID" {SqlFilter} GROUP BY o."ID" """, text, "SUM", $"{name}: their totals");
++        sources.Single().Fill("OrdersChoices"); // the report loads it only when it asks for the value
++        Equal(Scalar("""SELECT count(DISTINCT "ShipCountry") FROM "Orders" WHERE "Freight" >= 20 AND "OrderDate" >= '2024-03-01'"""),
++            sources.Single().Result["OrdersChoices"].Count(), $"{name}: every value once in the pick list");
++    }
++}
++// What models also write: relative dates, enum numbers, functions, In and null tests.
++foreach (var (filter, sql) in new[]
++{
++    ("[OrderDate] < AddDays(LocalDateTimeToday(), -30)", "\"OrderDate\" < current_date - 30"),
++    ("[Status] = 2", "\"Status\" = 2"),
++    ("[ShippedDate] Is Null Or [ShipCity] In ('Berlin', 'London')", "\"ShippedDate\" IS NULL OR \"ShipCity\" IN ('Berlin', 'London')"),
++    ("Contains([ShipCity], 'on') And GetYear([OrderDate]) = 2024", "\"ShipCity\" LIKE '%on%' AND extract(year from \"OrderDate\") = 2024"),
++    ("[OrderDate] Between(#2024-02-01#, #2024-06-30#)", "\"OrderDate\" BETWEEN '2024-02-01' AND '2024-06-30'"),
++})
++    using (var report = ReportSpecTranslator.BuildReport(orderList with { Filter = filter }, schema, "nesting-check", parameters))
++        Equal(Scalar($"SELECT count(*) FROM \"Orders\" WHERE {sql}"), Count(Print(report), "LISTROW"), $"filter {filter}");
++
+ Console.WriteLine("nesting-check: all assertions passed");
+ return 0;
+ 
+diff --git a/poc/translator-check.cs b/poc/translator-check.cs
+index f4c7ae7..f062e4a 100644
+--- a/poc/translator-check.cs
++++ b/poc/translator-check.cs
+@@ -165,6 +165,46 @@ foreach (var shown in new[] { "Iif([Quantity] > 1, [ProductId], null)", "ToStr([
+     Assert(Issues(Columns("Orders", "OrdersOrderItems", "[Quantity]", shown)).Any(i => i.Contains("raw id")), $"a computed id is reported: {shown}", []);
+ Assert(Issues(Columns("Customers", "CustomersOrders", "[OrderDate]", "[OrdersOrderItems].Max([ProductId])")).Any(i => i.Contains("raw id")), "Max of an id is reported", []);
+ 
++// 9. RPT-022: filter, parameter, omitted parts, and a data source with only the views in use.
++var picked = new ReportSpec("P", "Orders", true, [new FieldSpec("[OrdersCustomers].[CompanyName]", null, null)],
++    [new LevelSpec("OrdersOrderItems", [], [new ColumnSpec("[Quantity]", "q", null, true)])],
++    [new TotalSpec("T", "Sum([Quantity])", null, "Orders")], "[ShipCity] <> 'x.[y]' And [Orders].[Freight] > 5", new ParameterSpec("[ShipCountry]", "Country"));
++var pickedReport = ReportSpecTranslator.BuildReport(picked, schema, "X", conn);
++var pickedSource = (DevExpress.DataAccess.Sql.SqlDataSource)pickedReport.DataSource;
++Assert(pickedSource.Queries.Select(q => q.Name).Order().SequenceEqual(["Customers", "OrderItems", "Orders", "OrdersChoices"]), "only the views in use are queried",
++    pickedSource.Queries.Select(q => q.Name));
++Assert(pickedSource.Relations.All(r => r.MasterQueryName != "Products" && r.DetailQueryName != "Products"), "no relation to a view that is gone", []);
++Assert(Issues(picked).Count == 0, "filter and parameter give no issue", Issues(picked));
++var pickedFilter = SchemaSqlDataSourceFactory.MasterQuery(pickedReport).FilterString;
++Assert(pickedFilter == "[Orders.ShipCity] <> 'x.[y]' And [Orders.Freight] > 5 And [Orders.ShipCountry] = ?pShipCountry", "the filter names the view's columns once", [pickedFilter]);
++Assert(Issues(picked with { Filter = "[OrdersCustomers].[Country] = 'Germany'" }).Any(i => i.StartsWith("filter:")), "a filter on a related view is reported", []);
++Assert(Issues(picked with { Filter = "[OrdersOrderItems].Count() > 1" }).Any(i => i.StartsWith("filter:")), "a filter with an aggregate is reported", []);
++Fails(picked with { Filter = "[Freight] >" }, "does not parse");
++Fails(picked with { Parameter = new ParameterSpec("Nope", null) }, "'Nope'");
++Assert(((DevExpress.DataAccess.Sql.SqlDataSource)ReportSpecTranslator.BuildReport(parentRow, schema, "X", conn).DataSource).Queries.Count == schema.Entities.Count,
++    "a parent-row path keeps every view", []);
++
++ReportSpecTranslator.AttachSpec(pickedReport, "{}", "p");
++using (var ms = new MemoryStream())
++{
++    pickedReport.SaveLayoutToXml(ms);
++    ms.Position = 0;
++    var again = new XtraReport();
++    again.LoadLayoutFromXml(ms);
++    Assert(!ReportSpecTranslator.HasManualEdits(again), "filter and parameter survive a save/load round trip", []);
++    SchemaSqlDataSourceFactory.MasterQuery(again).FilterString = "[Orders.Freight] > 6";
++    Assert(ReportSpecTranslator.HasManualEdits(again), "a changed query filter is a manual edit", []);
++}
++var chatty = ReportSpecTranslator.ParseSpec("""Here it is: ```json {"masterView":"Orders","filter":" ","omitted":["sorting",""]} ``` Enjoy.""");
++Assert(chatty is { MasterView: "Orders", Filter: null, Omitted: ["sorting"] }, "ParseSpec ignores text around the JSON and empty entries", []);
++
++void Fails(ReportSpec s, string message)
++{
++    try { ReportSpecTranslator.BuildReport(s, schema, "X", conn); }
++    catch (InvalidOperationException ex) { Assert(ex.Message.Contains(message), $"fails the roll: {message}", [ex.Message]); return; }
++    Assert(false, $"fails the roll: {message}", []);
++}
++
+ Console.WriteLine("translator-check: all assertions passed");
+ return 0;
+ 

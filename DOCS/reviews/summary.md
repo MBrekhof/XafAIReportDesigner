@@ -6,3 +6,4 @@
 | RPT-019 | 1 implementation | 0/1/1 | 2 / 0 | 5.1 min, 1,311,749 | not run | The one script that runs EF Core 10 had only been compiled; it has now been run |
 | RPT-023 | 1 implementation | 0/1/2 | 0 / 1 (2 accepted) | 10.8 min, 1,796,017 | not run | None: the one should-fix was disproved by a test, which stays as a check |
 | RPT-017, 024, 020 | 1 implementation | 0/3/0 | 3 / 0 | 3.9 min, 529,220 | not run | The benchmark would have passed a report with the wrong product on every row |
+| RPT-022 | 1 implementation | 1/0/0 | 1 / 0 | 2.9 min, 635,145 | not run | Modify would have thrown away a changed parameter type or pick list |
