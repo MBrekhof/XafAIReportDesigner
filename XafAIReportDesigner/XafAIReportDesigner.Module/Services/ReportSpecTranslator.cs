@@ -40,7 +40,7 @@ JSON shape:
       "columns": [ {"expression": string, "header": string, "format": string|null, "rightAlign": bool} ]  // table over THIS level's rows; only the innermost level's columns are rendered
     }
   ],
-  "totals": [ {"label": string, "per": string, "expression": string, "format": string|null} ]   // "per": the rows that each get their own total, see the rule below
+  "totals": [ {"label": string, "per": string|null, "expression": string, "format": string|null} ]   // "per": the rows that each get their own total, see the rule below
 }
 
 Expression rules (DevExpress criteria language):
@@ -49,7 +49,8 @@ Expression rules (DevExpress criteria language):
 - A one-to-many relation in a column prints only the FIRST related row. Add a level for it instead.
 - Computed columns may use + - * / and parentheses, e.g. [Quantity] * [UnitPrice] * (1 - [Discount] / 100).
 - totals use aggregates over the innermost level's rows: Sum(expr), Count(), Avg(expr); literals allowed, e.g. Sum(...) * 0.21.
-- "per" of a total names what it is a total OF, not where the report starts: an order total has the relation that lists the orders (e.g. "InvoicesOrders"), an invoice total has the masterView "Invoices" and covers the innermost rows of ALL its orders. Never the innermost relation.
+- "per" of a total names what it is a total OF, not where the report starts: an order total has the relation that lists the orders (e.g. "InvoicesOrders"), an invoice total has the masterView "Invoices" and covers the innermost rows of ALL its orders. Never the innermost relation. Null without levels.
+- A plain list (one row per record, no details) has "levels": [] and "pagePerMasterRow": false: masterFields are the columns of one table, with "label" as the column header, and totals cover the whole list.
 - Use ONLY columns and relation names that exist in the schema below. Never invent fields.
 - Never show raw ID/uuid columns. Do not repeat the same information in masterFields and headerFields.
 - format values are FormatString placeholders such as "{0:n2}" or "{0:d}" (or null).
@@ -204,7 +205,22 @@ Expression rules (DevExpress criteria language):
                 var repaired = field with { Expression = RepairChains(field.Expression, spec.MasterView, relations, columns) };
                 if (seen.Add(repaired.Expression)) rootFields.Add(repaired);
             }
-            var rootDetail = FieldsBand(rootFields, PageWidth);
+            // Without levels and page breaks the report is a list: one table row per master row (RPT-017).
+            // ponytail: more than about 8 columns gets cramped, like the table of a level.
+            DetailBand rootDetail;
+            if (spec.Levels.Count == 0 && !spec.PagePerMasterRow && rootFields.Count > 0)
+            {
+                var listColumns = rootFields.Select(AsColumn).ToList();
+                var listHeader = new GroupHeaderBand { HeightF = 26, Name = "hdr_" + spec.MasterView, RepeatEveryPage = true };
+                listHeader.Controls.Add(BuildRow(listColumns, PageWidth, isHeader: true));
+                report.Bands.Add(listHeader);
+                rootDetail = new DetailBand { HeightF = 24 };
+                rootDetail.Controls.Add(BuildRow(listColumns, PageWidth, isHeader: false));
+            }
+            else
+            {
+                rootDetail = FieldsBand(rootFields, PageWidth);
+            }
             report.Bands.Add(rootDetail);
 
             var (levels, totals) = ResolveLevels(spec, relations, columns, SchemaSqlDataSourceFactory.BuildCollectionRelations(schema));
@@ -260,9 +276,16 @@ Expression rules (DevExpress criteria language):
             // A total per row of level N (-1 is the master row) sits in the footer of the band below it.
             if (levels.Count > 0)
                 foreach (var group in totals.GroupBy(t => OwnerLevel(t, spec, levels)))
-                    bands[group.Key + 1].Bands.Add(TotalsBand(group
+                    bands[group.Key + 1].Bands.Add(TotalsBand(new GroupFooterBand(), group
                         .Select(t => t with { Expression = TotalExpression(t.Expression, group.Key, spec.MasterView, levels, relations) })
                         .ToList(), PageWidth));
+            else if (totals.Count > 0)
+            {
+                // No level to total per: the totals cover all master rows.
+                if (totals.FirstOrDefault(t => !string.IsNullOrWhiteSpace(t.Per) && t.Per != spec.MasterView) is TotalSpec unknown)
+                    throw new InvalidOperationException($"Total '{unknown.Label}': \"per\" is '{unknown.Per}', but the report has no levels.");
+                report.Bands.Add(TotalsBand(new ReportFooterBand(), totals, PageWidth));
+            }
 
             if (spec.PagePerMasterRow)
                 // On the master row itself: a level that prints nothing cannot carry the break.
@@ -271,9 +294,18 @@ Expression rules (DevExpress criteria language):
             return report;
         }
 
-        private static GroupFooterBand TotalsBand(List<TotalSpec> totals, float pageWidth)
+        /// <summary>A master field as a table column; numbers, recognized by their format, align right.</summary>
+        private static ColumnSpec AsColumn(FieldSpec field)
         {
-            var footer = new GroupFooterBand { HeightF = totals.Count * 22 + 8 };
+            var format = Regex.Replace(field.Format ?? "", @"^\{0:|\}$", "");
+            return new ColumnSpec(field.Expression,
+                string.IsNullOrWhiteSpace(field.Label) ? Regex.Replace(field.Expression, @"^.*[\[.]|\].*$", "") : field.Label,
+                field.Format, RightAlign: Regex.IsMatch(format, @"^[cnfpCNFP]\d*$|[0#]"));
+        }
+
+        private static Band TotalsBand(Band footer, List<TotalSpec> totals, float pageWidth)
+        {
+            footer.HeightF = totals.Count * 22 + 8;
             float y = 4;
             foreach (var total in totals)
             {

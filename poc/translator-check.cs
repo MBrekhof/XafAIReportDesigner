@@ -137,6 +137,23 @@ catch (InvalidOperationException ex) { Assert(ex.Message.Contains("'Nope'"), "an
 Assert(ReportSpecTranslator.ParseSpec("""{"masterView":"Invoices","totals":[{"expression":"Count()","per":"Invoices"}]}""")!.Totals[0].Per == "Invoices",
     "ParseSpec reads per", []);
 
+// 7. RPT-017: a list without levels is one table, with its totals over the whole list.
+var list = new ReportSpec("List", "Orders", false,
+    [new FieldSpec("[OrdersCustomers].[CompanyName]", "Customer", null), new FieldSpec("[OrderDate]", null, "{0:d}"), new FieldSpec("[Freight]", "Freight", "n2")],
+    [], [new TotalSpec("Total freight", "Sum([Freight])", null)]);
+var listReport = ReportSpecTranslator.BuildReport(list, schema, "X", conn);
+XRTableRow Row(Band band) => band.Controls.OfType<XRTable>().Single().Rows[0];
+var listHeader = Row(listReport.Bands.OfType<GroupHeaderBand>().Single());
+var listRow = Row(listReport.Bands.OfType<DetailBand>().Single());
+Assert(listHeader.Cells.Cast<XRTableCell>().Select(c => c.Text).SequenceEqual(["Customer", "OrderDate", "Freight"]), "a list has a header row, with the field name where a label is missing",
+    listHeader.Cells.Cast<XRTableCell>().Select(c => c.Text));
+Assert(listRow.Cells.Count == 3 && listRow.Cells[1].TextAlignment == DevExpress.XtraPrinting.TextAlignment.MiddleLeft
+    && listRow.Cells[2].TextAlignment == DevExpress.XtraPrinting.TextAlignment.MiddleRight, "a list row has one cell per field, numbers to the right", []);
+Assert(listReport.Bands.OfType<ReportFooterBand>().Single().Controls.Count == 2, "the totals of a list are in the report footer", []);
+Assert(Issues(list).Count == 0, "a list has no binding issues", Issues(list));
+var paged = ReportSpecTranslator.BuildReport(list with { PagePerMasterRow = true }, schema, "X", conn);
+Assert(paged.Bands.OfType<DetailBand>().Single().Controls.OfType<XRLabel>().Count() == 3, "one page per record keeps the stacked labels", []);
+
 Console.WriteLine("translator-check: all assertions passed");
 return 0;
 

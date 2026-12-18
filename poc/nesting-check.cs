@@ -86,6 +86,20 @@ var perOrder = Totals(twoLevels, "InvoicesOrders", ("SUB", $"Sum({Amount})"), ("
 Amounts($"SELECT sum({SqlAmount}) {FromItems} GROUP BY o.\"ID\"", perOrder, "SUB", "total per order");
 Amounts("""SELECT "Freight" FROM "Orders" WHERE "InvoiceId" IS NOT NULL""", perOrder, "FRT", "an order's own freight is not multiplied by its items");
 
+// RPT-017: a list prints every row once, its header on every page, and totals over all rows.
+var orderList = new ReportSpec("List", "Orders", false, [new FieldSpec("'LISTROW'", "HEADER", null), new FieldSpec("[Freight]", "Freight", "n2")],
+    [], [new TotalSpec("", "Sum([Freight])", "ALL{0:0.0000}"), new TotalSpec("", "Count()", "CNT{0:0.0000}")]);
+using (var listReport = ReportSpecTranslator.BuildReport(orderList, schema, "nesting-check", parameters))
+{
+    var text = Print(listReport);
+    Equal(Scalar("""SELECT count(*) FROM "Orders" """), Count(text, "LISTROW"), "list: every row printed once");
+    // The text export joins the pages and keeps one header, so look at the pages themselves.
+    Equal(listReport.Pages.Count, listReport.Pages.Cast<Page>().Count(page => HasText(page, "HEADER")), "list: a header on every page");
+    Amounts("""SELECT sum("Freight") FROM "Orders" """, text, "ALL", "list: total over all rows");
+    Amounts("""SELECT count(*) FROM "Orders" """, text, "CNT", "list: count over all rows");
+    if (args.Length > 0) listReport.ExportToPdf(args[0]);
+}
+
 Console.WriteLine("nesting-check: all assertions passed");
 return 0;
 
@@ -129,6 +143,13 @@ void Amounts(string sql, string text, string tag, string what)
     if (expected.Count > 0 && expected.Count == printed.Count && wrong == 0) { Console.WriteLine($"  ok   {what} ({printed.Count})"); return; }
     Console.WriteLine($"  FAIL {what}: expected {expected.Count} amounts, printed {printed.Count}, {wrong} wrong\n{text[..Math.Min(1200, text.Length)]}");
     Environment.Exit(1);
+}
+
+static bool HasText(Page page, string text)
+{
+    var bricks = new DevExpress.XtraPrinting.Native.NestedBrickIterator(page.InnerBricks);
+    while (bricks.MoveNext()) if (bricks.CurrentBrick is VisualBrick brick && brick.Text == text) return true;
+    return false;
 }
 
 static string Print(DevExpress.XtraReports.UI.XtraReport report)
