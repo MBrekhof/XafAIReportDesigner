@@ -1,5 +1,6 @@
 #nullable enable
 using DevExpress.DataAccess.ConnectionParameters;
+using DevExpress.DataAccess.Sql;
 using DevExpress.XtraReports.UI;
 using Microsoft.Extensions.AI;
 
@@ -23,7 +24,7 @@ namespace XafAIReportDesigner.Module.Services
             XtraReport? best = null;
             ReportSpec? bestSpec = null;
             IReadOnlyList<string>? bestIssues = null;
-            var parseFailed = false;
+            string? feedback = null; // what was wrong with the last roll, for the next one
             Exception? lastError = null;
             for (int attempt = 1; attempt <= 3; attempt++)
             {
@@ -36,16 +37,19 @@ namespace XafAIReportDesigner.Module.Services
                     var response = await chatClient.GetResponseAsync(new List<ChatMessage>
                     {
                         new(ChatRole.System, systemPrompt),
-                        new(ChatRole.User, userPrompt + (parseFailed
-                            ? "\n\nYour previous response was not valid JSON for the required shape. Output ONLY the JSON object."
-                            : "")),
+                        new(ChatRole.User, userPrompt + feedback),
                     });
                     var spec = ReportSpecTranslator.ParseSpec(response.Text);
-                    if (spec == null) { parseFailed = true; continue; }
+                    if (spec == null)
+                    {
+                        feedback = "\n\nYour previous response was not valid JSON for the required shape. Output ONLY the JSON object.";
+                        continue;
+                    }
 
                     setStatus?.Invoke($"Attempt {attempt}: translating spec…");
                     report = ReportSpecTranslator.BuildReport(spec, schema, connectionName, connectionParameters);
                     var issues = SchemaSqlDataSourceFactory.ValidateBindings(report, schema);
+                    feedback = "\n\nYour previous spec for this request had these problems, avoid them:\n- " + string.Join("\n- ", issues);
                     if (bestIssues == null || issues.Count < bestIssues.Count)
                     {
                         best?.Dispose();
@@ -64,6 +68,8 @@ namespace XafAIReportDesigner.Module.Services
                 {
                     report?.Dispose();
                     lastError = ex;
+                    if (ex is InvalidOperationException) // the translator refused the spec
+                        feedback = "\n\nYour previous spec for this request was refused, avoid this: " + ex.Message;
                     setStatus?.Invoke($"Attempt {attempt} failed: {ex.Message}");
                 }
             }
@@ -77,6 +83,12 @@ namespace XafAIReportDesigner.Module.Services
 
             var specJson = System.Text.Json.JsonSerializer.Serialize(bestSpec);
             ReportSpecTranslator.AttachSpec(best, specJson, promptToEmbed);
+
+            // The designers check bindings against the result schema in the layout. Without it every
+            // correct binding shows as an error, which "Fix Issues with AI" then works on (RPT-021).
+            // The report prints without it, so a database that is down does not fail the generation.
+            try { await Task.Run(((SqlDataSource)best.DataSource).RebuildResultSchema); }
+            catch (Exception ex) { setStatus?.Invoke($"Reading the result schema failed: {ex.Message}"); }
             return new SpecPipelineResult(best, specJson, bestIssues, bestSpec.Omitted);
         }
     }

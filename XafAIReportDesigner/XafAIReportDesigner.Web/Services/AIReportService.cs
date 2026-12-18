@@ -74,14 +74,13 @@ public sealed class AIReportService(
         return note != null && result.Success ? result with { Message = note } : result;
     }
 
+    public IChatClient CreateChatClient(string? model = null) =>
+        new TornadoApi([new ProviderAuthentication(LLmProviders.OpenAi, apiKey)]).AsChatClient(model ?? defaultModel);
+
     private async Task<AIReportResult> RunAsync(string systemPrompt, string userPrompt, string promptToEmbed,
         string model, Func<XtraReport, string> persist, Action<string>? setStatus)
     {
-        var api = new TornadoApi(new List<ProviderAuthentication>
-        {
-            new ProviderAuthentication(LLmProviders.OpenAi, apiKey),
-        });
-        IChatClient chatClient = api.AsChatClient(model);
+        var chatClient = CreateChatClient(model);
 
         var b = new NpgsqlConnectionStringBuilder(connectionString);
         var result = await SpecPipeline.RollBestAsync(chatClient, schemaService.Schema,

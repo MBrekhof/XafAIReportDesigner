@@ -10,6 +10,7 @@
 
   <ItemGroup>
     <PackageReference Include="DevExpress.Win.Design" Version="26.2.3" />
+    <PackageReference Include="DevExpress.AIIntegration.WinForms.Reporting" Version="26.2.3" />
     <PackageReference Include="LlmTornado" Version="*" />
     <PackageReference Include="LlmTornado.Microsoft.Extensions.AI" Version="*" />
     <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="10.*" />
