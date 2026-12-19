@@ -2,7 +2,7 @@
 
 ## State
 
-RPT-025 and RPT-026 are on `master`. RPT-027 (charts) is on branch `rpt-027-charts`, pushed, not merged. Reviewed by Mistral Vibe (`DOCS/reviews/2026-12-19-rpt-027/`).
+RPT-025, RPT-026 and RPT-027 (charts) are on `master`. RPT-027 was reviewed by Mistral Vibe (`DOCS/reviews/2026-12-19-rpt-027/`).
 
 - **Charts:** bar, line or pie of one sum, count or average, split by month, quarter, year or one field. Once per main record or once at the end of the report. Other requests land in the list of what was left out. Code: `ChartBuilder` (Module).
 - **Default model:** claude-opus-5-5 in both hosts (`AI:GenerateModel`), because the app will run on Anthropic keys (Martin, for WLNCentral). Models and keys: `AIModels` (Module).
@@ -10,11 +10,10 @@ RPT-025 and RPT-026 are on `master`. RPT-027 (charts) is on branch `rpt-027-char
 
 ## Next
 
-Martin tries a chart in the WinForms designer and decides on the merge of `rpt-027-charts`. After he confirms the card, add its entry to `DOCS/DONE.md`. Nothing was changed in WLNCentral; that goes through its own board.
+No open work from this session. Nothing was changed in WLNCentral; that goes through its own board.
 
 ## Not tested
 
-- Charts in the WinForms designer: only the start of the app was tested. Generate, save, preview and Modify with charts were tested in the web app.
 - "Fix Issues with AI" on Claude gave a suggestion, not a change to apply. gpt-5.4-mini did the same on that error.
 
 ## Watch out

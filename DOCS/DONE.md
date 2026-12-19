@@ -1,5 +1,11 @@
 # Done
 
+#### RPT-027: Charts in generated reports (ID: 3634)
+
+Completed 2026-12-19 (commit d527be3). Bar, line or pie of one sum, count or average, split by month, quarter,
+year or one field, per main record or once at the end. Each chart has its own joined query (`ChartBuilder`);
+`poc/chart-check.cs` compares every drawn point with the database. Martin tested the WinForms designer.
+
 #### RPT-026: Anthropic as default provider, claude-opus-5-5 as default model (ID: 3633)
 
 Completed 2026-12-19 (commit a0afa97). Both hosts get models and clients from `AIModels`; a provider takes
