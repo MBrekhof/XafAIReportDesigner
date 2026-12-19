@@ -20,7 +20,7 @@ public sealed class AIReportService(
     private const string AppConnectionName = "XafAIReportDesigner";
 
     public string DefaultModel => defaultModel;
-    public static readonly string[] KnownModels = ["gpt-5.4-mini", "gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.2"];
+    public static readonly string[] KnownModels = ["gpt-6-luna", "gpt-6.2-sol", "gpt-5.4-mini", "gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.2"];
 
     public async Task<AIReportResult> GenerateAsync(string prompt, string model, string reportName,
         ReportDataV2Store store, Action<string>? setStatus = null)
@@ -74,8 +74,8 @@ public sealed class AIReportService(
         return note != null && result.Success ? result with { Message = note } : result;
     }
 
-    public IChatClient CreateChatClient(string? model = null) =>
-        new TornadoApi([new ProviderAuthentication(LLmProviders.OpenAi, apiKey)]).AsChatClient(model ?? defaultModel);
+    public IChatClient CreateChatClient(string model) =>
+        new TornadoApi([new ProviderAuthentication(LLmProviders.OpenAi, apiKey)]).AsChatClient(model);
 
     private async Task<AIReportResult> RunAsync(string systemPrompt, string userPrompt, string promptToEmbed,
         string model, Func<XtraReport, string> persist, Action<string>? setStatus)

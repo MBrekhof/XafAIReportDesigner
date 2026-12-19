@@ -73,7 +73,7 @@ There is no formal test suite.
 
 ### Hard-won constraints (verified, do not regress)
 
-- The own pipeline has no model restriction (default gpt-5.4-mini, `OpenAI:GenerateModel`).
+- The own pipeline has no model restriction (default gpt-6-luna, `OpenAI:GenerateModel`).
   Historical: the removed DX CTP workflow ran ONLY on gpt-5.2 at Temperature 1 — if the DX AI
   integration is ever revisited, start from the DONE.md recipes, not from scratch.
 - ANY edit of `SpecInstructions` can shift unrelated output: one reworded comment moved 12 of 15
@@ -82,7 +82,8 @@ There is no formal test suite.
 - `SpecPipeline` stores the result schema in the layout (`RebuildResultSchema`). Without it the
   designers flag every correct binding, and "Fix Issues with AI" works on those (RPT-021).
 - "Fix Issues with AI" calls tools; gpt-6 models refuse those on Chat Completions, which LLMTornado
-  uses here. Our own pipeline uses no tools.
+  uses here (terra and luna accept them only with reasoning effort "none"). So both hosts pin it to gpt-5.4-mini, apart from the default model (RPT-025). Our own
+  pipeline uses no tools.
 - The web designer adds empty margin bands on every save; `LayoutFingerprint` skips them.
 - Repair-style requests (`PromptToReportRequest` with an existing report) regenerate broadly AND
   mutate the passed instance — use fresh-roll + keep-best instead.
@@ -109,7 +110,7 @@ Create `appsettings.Development.json` in the ReportDesigner project:
 {
   "OpenAI": {
     "ApiKey": "sk-...",
-    "GenerateModel": "gpt-5.4-mini"
+    "GenerateModel": "gpt-6-luna"
   },
   "Database": {
     "ConnectionString": "Host=localhost;Port=5432;Database=xafaireportdesigner;Username=xaf;Password=xaf123",

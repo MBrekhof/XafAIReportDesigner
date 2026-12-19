@@ -5,7 +5,7 @@
 // Which rows does the model give a total to? Prompts that differ from the examples in the system
 // prompt. Run it after ANY change to that text: an unrelated line once moved 12 of 15 invoice
 // totals to the orders. Costs OpenAI credit; needs the xaf-postgres container.
-// Run from the repo root:  dotnet run poc/prompt-check.cs -- <runs per prompt>
+// Run from the repo root:  dotnet run poc/prompt-check.cs -- <runs per prompt> [model]
 using System.Text.Json;
 using DevExpress.DataAccess.ConnectionParameters;
 using LlmTornado;
@@ -17,7 +17,7 @@ var service = new ReflectionSchemaDiscoveryService(typeof(XafAIReportDesigner.Mo
 var system = ReportSpecTranslator.BuildSystemPrompt(service.GenerateDataSourceSchema() + "\n" + SchemaSqlDataSourceFactory.DescribeDataMembers(service.Schema));
 var key = JsonDocument.Parse(File.ReadAllText("XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/appsettings.Development.json"))
     .RootElement.GetProperty("OpenAI").GetProperty("ApiKey").GetString()!;
-var client = new TornadoApi([new ProviderAuthentication(LLmProviders.OpenAi, key)]).AsChatClient("gpt-5.4-mini");
+var client = new TornadoApi([new ProviderAuthentication(LLmProviders.OpenAi, key)]).AsChatClient(args.Length > 1 ? args[1] : "gpt-6-luna");
 var parameters = new PostgreSqlConnectionParameters("localhost", 5432, "xafaireportdesigner", "xaf", "xaf123");
 (string Prompt, string Owner)[] cases =
 [

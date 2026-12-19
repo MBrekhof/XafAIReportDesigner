@@ -57,6 +57,6 @@ static class Program
             });
 
         Application.Run(new AIReportDesignerForm(connectionString, schemaService, apiKey,
-            configuration["OpenAI:GenerateModel"] ?? "gpt-5.4-mini"));
+            configuration["OpenAI:GenerateModel"] ?? "gpt-6-luna"));
     }
 }

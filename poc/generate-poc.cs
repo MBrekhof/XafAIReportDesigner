@@ -23,7 +23,7 @@ using XafAIReportDesigner.Module.Services;
 
 var scratch = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "generate-poc")).FullName;
 var connString = "Host=localhost;Port=5432;Database=xafaireportdesigner;Username=xaf;Password=xaf123";
-var model = Environment.GetEnvironmentVariable("MODEL_OVERRIDE") ?? "gpt-5.4-mini";
+var model = Environment.GetEnvironmentVariable("MODEL_OVERRIDE") ?? "gpt-6-luna";
 var reportName = Environment.GetEnvironmentVariable("REPORT_NAME") ?? "PoC-Invoice";
 
 var config = JsonDocument.Parse(File.ReadAllText(

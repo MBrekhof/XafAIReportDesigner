@@ -69,7 +69,7 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
             mdiController.AddService(typeof(IConnectionProviderService), connectionService);
 
             // "Fix Issues with AI" in the error list (RPT-021); see the web host's Program.cs.
-            AIExtensionsContainerDesktop.Default.RegisterChatClient(CreateChatClient(_defaultGenerateModel));
+            AIExtensionsContainerDesktop.Default.RegisterChatClient(CreateChatClient("gpt-5.4-mini"));
             _behaviors.Attach<ReportDesignTroubleshooterBehavior>(mdiController);
         }
 
@@ -111,7 +111,7 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
         aiGroup.ItemLinks.Add(modifyItem);
 
         var modelCombo = new DevExpress.XtraEditors.Repository.RepositoryItemComboBox();
-        modelCombo.Items.AddRange(new[] { "gpt-5.4-mini", "gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.2" });
+        modelCombo.Items.AddRange(new[] { "gpt-6-luna", "gpt-6.2-sol", "gpt-5.4-mini", "gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.2" });
         ribbon.Manager.RepositoryItems.Add(modelCombo);
         _modelItem = new BarEditItem(ribbon.Manager)
         {
