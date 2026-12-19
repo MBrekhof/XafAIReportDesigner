@@ -91,7 +91,10 @@ namespace XafAIReportDesigner.Module.Services
                 condition = FieldPathRewriter.Rewrite(condition, view, relations,
                     p => p.Path.StartsWith(view + ".") ? p.Path : view + "." + p.Path);
             }
-            if (parameter == null) { query.FilterString = condition.ToString(); return; }
+            // A chart reads its own rows, joined to the same master table: the same condition selects them (RPT-027).
+            var queries = ((SqlDataSource)report.DataSource).Queries.OfType<SelectQuery>()
+                .Where(q => q == query || schema.Entities.All(e => e.TableName != q.Name)).ToList();
+            if (parameter == null) { foreach (var q in queries) q.FilterString = condition.ToString(); return; }
 
             var name = parameter.Column.Split('.')[^1].Trim('[', ']', ' ');
             var column = schema.Entities.First(e => e.TableName == view).Properties
@@ -102,9 +105,12 @@ namespace XafAIReportDesigner.Module.Services
 
             var field = new OperandProperty(view + "." + column.ColumnName);
             var parameterName = "p" + column.ColumnName;
-            query.Parameters.Add(new QueryParameter(parameterName, typeof(DevExpress.DataAccess.Expression),
-                new DevExpress.DataAccess.Expression("?" + parameterName, type)));
-            query.FilterString = CriteriaOperator.And(condition, new BinaryOperator(field, new OperandParameter(parameterName), BinaryOperatorType.Equal)).ToString();
+            foreach (var q in queries)
+            {
+                q.Parameters.Add(new QueryParameter(parameterName, typeof(DevExpress.DataAccess.Expression),
+                    new DevExpress.DataAccess.Expression("?" + parameterName, type)));
+                q.FilterString = CriteriaOperator.And(condition, new BinaryOperator(field, new OperandParameter(parameterName), BinaryOperatorType.Equal)).ToString();
+            }
 
             // The pick list: the values the filter leaves, without the parameter itself.
             var choices = SelectQueryFluentBuilder.AddTable(view).SelectColumn(column.ColumnName).SortBy(column.ColumnName).Build(view + "Choices");
@@ -161,6 +167,12 @@ namespace XafAIReportDesigner.Module.Services
             var columns = BuildColumnMap(schema);
             var collections = BuildCollectionRelations(schema);
             var foreignKeys = ForeignKeys(schema).Select(f => (f.OwnerTable, f.FkColumn)).ToHashSet();
+            // The queries behind charts are not in the schema (RPT-027).
+            foreach (var chart in (report.DataSource as SqlDataSource)?.Relations.Where(r => !columns.ContainsKey(r.DetailQueryName)).ToList() ?? [])
+            {
+                relations[(chart.MasterQueryName, chart.Name)] = chart.DetailQueryName;
+                columns[chart.DetailQueryName] = ["Owner", "Argument", "Value"];
+            }
 
             ValidateBands(report.Bands, ResolveContext(report.DataMember, relations, columns, issues, "report"));
             if (MasterQuery(report)?.FilterString is { Length: > 0 } filter)
@@ -324,6 +336,10 @@ namespace XafAIReportDesigner.Module.Services
             }
             return map;
         }
+
+        /// <summary>The column of <paramref name="owner"/> that holds the ID of its <paramref name="target"/> row.</summary>
+        public static string KeyColumn(SchemaInfo schema, string owner, string target) =>
+            ForeignKeys(schema).Last(f => f.OwnerTable == owner && f.TargetTable == target).FkColumn;
 
         private static IEnumerable<(string OwnerTable, string FkColumn, string TargetTable)> ForeignKeys(SchemaInfo schema)
         {

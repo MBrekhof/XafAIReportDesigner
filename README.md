@@ -37,7 +37,7 @@ only with Claude Opus 5.5 (`DOCS/RPT-020-benchmark.md`). One DevExpress AI featu
     discards an earlier good one; remaining issues are shown as a warning.
   - `poc/translator-check.cs` — offline self-check of the translator and validator (no LLM, no
     database): `dotnet run poc/translator-check.cs` from the repo root. `poc/store-check.cs`
-    checks the report store against the dev database. `poc/prompt-check.cs` runs prompts with a
+    checks the report store against the dev database. `poc/chart-check.cs` compares every bar, point and slice with the dev database. `poc/prompt-check.cs` runs prompts with a
     real model; use it after a change of the system prompt.
 - **Modify via AI** (same ribbon group) — spec-level modification for own-pipeline reports: the
   spec JSON travels inside the layout (`XtraReport.Extensions`), the LLM edits the spec, the
@@ -119,11 +119,15 @@ only with Claude Opus 5.5 (`DOCS/RPT-020-benchmark.md`). One DevExpress AI featu
 ## Known limitations
 
 - The own pipeline's spec covers title/master fields/nested levels/columns/totals — the common
-  report shapes. Exotic layouts (cross-tabs, charts, side-by-side subreports) are not in the
+  report shapes, plus simple charts. Exotic layouts (cross-tabs, side-by-side subreports) are not in the
   spec yet; extend `ReportSpec` + `ReportSpecTranslator` as needs appear. The model lists what it
   had to leave out, and both hosts show that after generating. Only the innermost
   level renders as a table; intermediate levels print their fields once per row. A total says
   which rows it is for (`per`: each invoice, or each order). Only a plain list has totals over the whole report.
+- A chart is a bar, line or pie of one value (sum, count or average), split by month, quarter, year
+  or one field. It prints once per main record or once at the end of the report. Several series in one
+  chart and other chart types are listed as left out. With more than 15 categories the rest becomes
+  one "Other" bar or slice. Averages and periods are all shown.
 - Modify via AI rebuilds from the spec: designer edits are detected (see Features) but not
   merged back into the spec. Font/colour-only edits are not detected.
 - A report can have one filter and one value to choose when it opens ("orders of a country I

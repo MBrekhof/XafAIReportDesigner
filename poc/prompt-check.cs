@@ -1,6 +1,6 @@
 #:project ../XafAIReportDesigner/XafAIReportDesigner.Module/XafAIReportDesigner.Module.csproj
 #:property PublishAot=false
-// Which rows does the model give a total to? Prompts that differ from the examples in the system
+// Which rows does the model give a total to, and which chart does it make? Prompts that differ from the examples in the system
 // prompt. Run it after ANY change to that text: an unrelated line once moved 12 of 15 invoice
 // totals to the orders. Costs API credit; needs the xaf-postgres container.
 // Run from the repo root:  dotnet run poc/prompt-check.cs -- <runs per prompt> [model]
@@ -23,6 +23,11 @@ var parameters = new PostgreSqlConnectionParameters("localhost", 5432, "xafairep
     ("Customers with their orders and the order lines; a subtotal after each order.", "Orders"),
     ("Categories with their products and how often each was ordered: list the order lines with quantity, and the total quantity per category.", "Categories"),
     ("Suppliers with products and the order lines of each product, total quantity per product", "Products"),
+    // Charts (RPT-027). The prompts above must get none.
+    ("One page per customer with company name and city, the orders with their items, and at the bottom a bar chart of the revenue per month.", "chart per Customers: OrderItems by month"),
+    ("List of all products with name, category and unit price. At the end a pie chart of the number of products per category.", "one chart: Products Count by category"),
+    ("Per medewerker een pagina met naam en de orders (datum, klant, vracht), met daaronder een lijngrafiek van de gemiddelde vrachtkosten per kwartaal. Aan het eind van het rapport een staafgrafiek van de omzet per land van de klant.", "line per Employees: Orders Avg by quarter; one bar: OrderItems Sum by country"),
+    ("Customers with their orders. Add a chart comparing the revenue of 2023 and 2024 per month, and a scatter plot of freight against order amount.", "omitted: both charts"),
 ];
 foreach (var (prompt, owner) in cases)
 {
@@ -30,10 +35,14 @@ foreach (var (prompt, owner) in cases)
     {
         try
         {
-            var r = await SpecPipeline.RollBestAsync(client, service.Schema, system, prompt, prompt, "X", parameters);
+            var refused = "";
+            var r = await SpecPipeline.RollBestAsync(client, service.Schema, system, prompt, prompt, "X", parameters,
+                status => { if (status.Contains("failed")) refused += " | " + status; });
             if (r.Report == null) return "NO REPORT";
             var s = JsonSerializer.Deserialize<ReportSpec>(r.SpecJson!)!;
-            return $"{s.MasterView}>{string.Join(">", s.Levels.Select(l => l.Relation + (l.HeaderFields.Count > 0 ? "+" : "")))} per {string.Join(",", s.Totals.Select(t => t.Per).Distinct())} issues {r.Issues!.Count}";
+            return $"{s.MasterView}>{string.Join(">", s.Levels.Select(l => l.Relation + (l.HeaderFields.Count > 0 ? "+" : "")))} per {string.Join(",", s.Totals.Select(t => t.Per).Distinct())} issues {r.Issues!.Count}"
+                + string.Concat((s.Charts ?? []).Select(c => $"\n       {c.Type} per {c.Per ?? "-"}: {c.View} {c.Value} by {c.By} {c.Period}"))
+                + string.Concat((s.Omitted ?? []).Select(o => "\n       omitted: " + o)) + refused;
         }
         catch (Exception ex) { return "EXCEPTION " + ex.Message[..Math.Min(160, ex.Message.Length)]; }
     }));
