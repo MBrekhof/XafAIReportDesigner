@@ -18,10 +18,10 @@ namespace XafAIReportDesigner.Module.Services
         /// <param name="what">What the query is for, as it is named in a refusal.</param>
         /// <param name="splits">The fields the value is split by, each with the name of its column in the query.</param>
         /// <param name="numbersAsText">Numbers become text like the other fields, with "(none)" for a missing one. False keeps them in number order.</param>
-        /// <param name="levelEntities">The report's own levels, outermost first: the query takes the same way up to the master row.</param>
+        /// <param name="listEntities">The levels of each of the report's lists, outermost first: the query takes the same way up to the master row.</param>
         public static (SelectQuery Query, Aggregate Function, List<DateTimeMeasureUnit?> Periods) Build(string what, string name, string? per,
             string viewName, string valueExpression, List<(string Column, SplitSpec Split)> splits, bool numbersAsText,
-            SchemaInfo schema, string masterView, List<string> levelEntities)
+            SchemaInfo schema, string masterView, List<List<string>> listEntities)
         {
             var perMaster = !string.IsNullOrWhiteSpace(per);
             if (perMaster && per != masterView) throw Refuse($"\"per\" is '{per}', it can only be '{masterView}' or null.");
@@ -142,10 +142,9 @@ namespace XafAIReportDesigner.Module.Services
             {
                 if (view == masterView)
                     return !perMaster ? "" : throw Refuse($"one per {masterView} row over {masterView} rows has one row each. Set \"per\" to null or \"view\" to a view below {masterView}.");
-                var level = levelEntities.IndexOf(view);
-                if (level >= 0)
+                if (listEntities.FirstOrDefault(l => l.Contains(view)) is { } levels)
                 {
-                    var entities = levelEntities.Take(level + 1).Reverse().Append(masterView).ToList();
+                    var entities = levels.Take(levels.IndexOf(view) + 1).Reverse().Append(masterView).ToList();
                     var steps = entities.Zip(entities.Skip(1)).Select(p => ReportSpecTranslator.LookupTo(p.Second, p.First, relations)).ToList();
                     if (steps.All(s => s != null)) return string.Join(".", steps);
                 }

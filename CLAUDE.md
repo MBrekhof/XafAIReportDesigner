@@ -61,9 +61,12 @@ There is no formal test suite.
   deep band drops every intermediate row but the first, RPT-018, `poc/nesting-check.cs`; totals as
   top-level `Sum()` with `TextFormatString`, over nested levels as `Sum([OrdersOrderItems].Sum(x))`;
   a table column behind a one-to-many relation prints only the first related row, so the table gets
-  that level instead, RPT-023; charts by `ChartBuilder`, RPT-027; cross tabs by `CrossTabBuilder`, RPT-028) and `RepairChains()` (BFS over the relation graph
+  that level instead, RPT-023; several lists per master row are sibling bands built by `AddList`, the report's
+  own `levels` being the first list, RPT-029; a title or header above a level that prints nothing needs
+  `KeepTogetherWithDetailReports` on that level, or it stands alone at the bottom of a page; charts by `ChartBuilder`, RPT-027; cross tabs by `CrossTabBuilder`, RPT-028) and `RepairChains()` (BFS over the relation graph
   repairs under-/over-qualified and wrong-direction field chains). `poc/generate-poc.cs` is the
-  headless harness driving this exact code.
+  headless harness driving this exact code; `poc/nesting-check.cs` compares printed rows and totals with the
+  database: run it after any change here.
 - **`ViewQuery`** (Module) — what charts and cross tabs share: one joined query each (`Chart1`, `CrossTab1`)
   instead of the report's relations, refusing what would show wrong numbers, and the bands they go in.
   Run both checks below after any change here.

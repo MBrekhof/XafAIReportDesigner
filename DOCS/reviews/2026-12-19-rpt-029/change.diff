@@ -1,0 +1,598 @@
+diff --git a/CLAUDE.md b/CLAUDE.md
+index a9bb3c7..70386f9 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -61,9 +61,12 @@ There is no formal test suite.
+   deep band drops every intermediate row but the first, RPT-018, `poc/nesting-check.cs`; totals as
+   top-level `Sum()` with `TextFormatString`, over nested levels as `Sum([OrdersOrderItems].Sum(x))`;
+   a table column behind a one-to-many relation prints only the first related row, so the table gets
+-  that level instead, RPT-023; charts by `ChartBuilder`, RPT-027; cross tabs by `CrossTabBuilder`, RPT-028) and `RepairChains()` (BFS over the relation graph
++  that level instead, RPT-023; several lists per master row are sibling bands built by `AddList`, the report's
++  own `levels` being the first list, RPT-029; a title or header above a level that prints nothing needs
++  `KeepTogetherWithDetailReports` on that level, or it stands alone at the bottom of a page; charts by `ChartBuilder`, RPT-027; cross tabs by `CrossTabBuilder`, RPT-028) and `RepairChains()` (BFS over the relation graph
+   repairs under-/over-qualified and wrong-direction field chains). `poc/generate-poc.cs` is the
+-  headless harness driving this exact code.
++  headless harness driving this exact code; `poc/nesting-check.cs` compares printed rows and totals with the
++  database: run it after any change here.
+ - **`ViewQuery`** (Module) — what charts and cross tabs share: one joined query each (`Chart1`, `CrossTab1`)
+   instead of the report's relations, refusing what would show wrong numbers, and the bands they go in.
+   Run both checks below after any change here.
+diff --git a/README.md b/README.md
+index 3a71224..a334303 100644
+--- a/README.md
++++ b/README.md
+@@ -38,7 +38,8 @@ only with Claude Opus 5.5 (`DOCS/RPT-020-benchmark.md`). One DevExpress AI featu
+   - `poc/translator-check.cs` — offline self-check of the translator and validator (no LLM, no
+     database): `dotnet run poc/translator-check.cs` from the repo root. `poc/store-check.cs`
+     checks the report store against the dev database. `poc/chart-check.cs` compares every bar, point and slice with the dev database, and
+-    `poc/crosstab-check.cs` every cell and total of a cross tab. `poc/prompt-check.cs` runs prompts with a
++    `poc/crosstab-check.cs` every cell and total of a cross tab; `poc/nesting-check.cs` does it for the rows and
++    totals of lists and levels. `poc/prompt-check.cs` runs prompts with a
+     real model; use it after a change of the system prompt.
+ - **Modify via AI** (same ribbon group) — spec-level modification for own-pipeline reports: the
+   spec JSON travels inside the layout (`XtraReport.Extensions`), the LLM edits the spec, the
+@@ -120,11 +121,16 @@ only with Claude Opus 5.5 (`DOCS/RPT-020-benchmark.md`). One DevExpress AI featu
+ ## Known limitations
+ 
+ - The own pipeline's spec covers title/master fields/nested levels/columns/totals — the common
+-  report shapes, plus simple charts and cross tabs. Exotic layouts (side-by-side subreports) are not in the
++  report shapes, plus several lists per record, simple charts and cross tabs. Exotic layouts (side-by-side subreports) are not in the
+   spec yet; extend `ReportSpec` + `ReportSpecTranslator` as needs appear. The model lists what it
+   had to leave out, and both hosts show that after generating. Only the innermost
+   level renders as a table; intermediate levels print their fields once per row. A total says
+   which rows it is for (`per`: each invoice, or each order). Only a plain list has totals over the whole report.
++- Several separate lists can stand below each other under each main record (an employee's orders, then
++  the territories), each with a title, its own levels and its own totals. A list without rows for a
++  record prints nothing there, its title included. A list has one row per row of its table, so "the suppliers
++  of these products" names a supplier once per product. Separate lists under the rows of a list, or side by
++  side, are listed as left out.
+ - A chart is a bar, line or pie of one value (sum, count or average), split by month, quarter, year
+   or one field. It prints once per main record or once at the end of the report. Several series in one
+   chart and other chart types are listed as left out. With more than 15 categories the rest becomes
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ChartBuilder.cs b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ChartBuilder.cs
+index a4ed2a7..e76a9cd 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ChartBuilder.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ChartBuilder.cs
+@@ -16,7 +16,7 @@ namespace XafAIReportDesigner.Module.Services
+         private const float ChartHeight = 280;
+         private const int MaxCategories = 15; // the rest becomes one "Other" bar or slice
+ 
+-        public static void Add(XtraReport report, SchemaInfo schema, ReportSpec spec, List<string> levelEntities, float pageWidth)
++        public static void Add(XtraReport report, SchemaInfo schema, ReportSpec spec, List<List<string>> listEntities, float pageWidth)
+         {
+             var dataSource = (SqlDataSource)report.DataSource;
+             var number = 0;
+@@ -33,7 +33,7 @@ namespace XafAIReportDesigner.Module.Services
+                     _ => throw new InvalidOperationException($"{what}: the type '{chart.Type}' is not bar, line or pie."),
+                 };
+                 var (query, function, periods) = ViewQuery.Build(what, name, chart.Per, chart.View, chart.Value,
+-                    [("Argument", new SplitSpec(chart.By, chart.Period, null))], numbersAsText: true, schema, spec.MasterView, levelEntities);
++                    [("Argument", new SplitSpec(chart.By, chart.Period, null))], numbersAsText: true, schema, spec.MasterView, listEntities);
+                 if (type == ViewType.Pie && function == Aggregate.Avg)
+                     throw new InvalidOperationException($"{what}: a pie shows the parts of a whole, which averages are not. Use a bar chart.");
+ 
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/CrossTabBuilder.cs b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/CrossTabBuilder.cs
+index 71c3d94..4a2b047 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/CrossTabBuilder.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/CrossTabBuilder.cs
+@@ -19,7 +19,7 @@ namespace XafAIReportDesigner.Module.Services
+         private const float ValueWidth = 58; // twelve months, a total and two row fields fit on a landscape page
+         private const float RowHeight = 20;
+ 
+-        public static void Add(XtraReport report, SchemaInfo schema, ReportSpec spec, List<string> levelEntities, float pageWidth)
++        public static void Add(XtraReport report, SchemaInfo schema, ReportSpec spec, List<List<string>> listEntities, float pageWidth)
+         {
+             var dataSource = (SqlDataSource)report.DataSource;
+             var number = 0;
+@@ -31,7 +31,7 @@ namespace XafAIReportDesigner.Module.Services
+                 if (crossTab.Rows.Count is not (1 or 2)) throw new InvalidOperationException($"{what}: \"rows\" must have one or two fields, not {crossTab.Rows.Count}.");
+                 var splits = crossTab.Rows.Select((row, i) => ("Row" + (i + 1), row)).Append(("Column", crossTab.Column)).ToList();
+                 var (query, function, periods) = ViewQuery.Build(what, name, crossTab.Per, crossTab.View, crossTab.Value, splits,
+-                    numbersAsText: false, schema, spec.MasterView, levelEntities);
++                    numbersAsText: false, schema, spec.MasterView, listEntities);
+ 
+                 // Not the report's own title once more.
+                 var title = new XRLabel { Text = crossTab.Title == spec.Title ? "" : crossTab.Title, WidthF = pageWidth, HeightF = 22, TopF = 10, Font = new Font("Segoe UI", 11, FontStyle.Bold) };
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportSpecTranslator.cs b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportSpecTranslator.cs
+index 22d24fb..74f9e5c 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportSpecTranslator.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportSpecTranslator.cs
+@@ -14,7 +14,9 @@ namespace XafAIReportDesigner.Module.Services
+     public record ReportSpec(string Title, string MasterView, bool PagePerMasterRow,
+         List<FieldSpec> MasterFields, List<LevelSpec> Levels, List<TotalSpec> Totals,
+         string? Filter = null, ParameterSpec? Parameter = null, List<string>? Omitted = null, List<ChartSpec>? Charts = null,
+-        List<CrossTabSpec>? CrossTabs = null);
++        List<CrossTabSpec>? CrossTabs = null, List<ListSpec>? Lists = null);
++    /// <summary>One of several separate lists under each master row (RPT-029), with levels and totals of its own.</summary>
++    public record ListSpec(string? Title, List<LevelSpec> Levels, List<TotalSpec> Totals);
+     /// <summary>One value over the rows of <paramref name="View"/>, split by one field; see <see cref="ChartBuilder"/>.</summary>
+     /// <param name="Per">The master view: a chart per master row. Null: one at the end of the report, over all rows.</param>
+     public record ChartSpec(string Type, string? Title, string? Per, string View, string Value, string By, string? Period, string? Format);
+@@ -58,12 +60,13 @@ JSON shape:
+     }
+   ],
+   "totals": [ {"label": string, "per": string|null, "expression": string, "format": string|null} ]   // "per": the VIEW whose rows each get their own total, see the rule below
++  "lists": [ {"title": string, "levels": [as above], "totals": [as above]} ],   // ONLY when the user asks for two or more separate lists under each masterView row, see the list rule below. Usually []
+   "charts": [ {"type": "bar"|"line"|"pie", "title": string, "per": string|null, "view": string, "value": string, "by": string, "period": "month"|"quarter"|"year"|null, "format": string|null} ],   // ONLY when the user asks for a chart, see the chart rule below. Usually []
+   "crossTabs": [ {"title": string, "per": string|null, "view": string, "value": string, "rows": [ {"by": string, "period": "month"|"quarter"|"year"|null, "label": string} ], "column": {"by": string, "period": "month"|"quarter"|"year"|null}, "totalLabel": string, "format": string|null} ],   // ONLY when the user asks for a cross tab (pivot, matrix): one or two fields down the side and another across the top, see the cross tab rule below. Usually []
+   "omitted": [string]                // what the user ASKED FOR and will not find in the printed report, each quoted from the request in the user's own words. Usually []. Never drop a requested part silently, never list something the user did not ask for, no remarks on how you built it
+ }
+ 
+-What a spec cannot do (list such requests in omitted): sorting, grouping, subtotals per period, filtering the rows of a level or filtering on related views, charts with more than one value or series, cross tabs with more than one value, more than two row fields or more than one column field, chart types other than bar, line and pie, data that is not in the schema below.
++What a spec cannot do (list such requests in omitted): sorting, grouping, subtotals per period, filtering the rows of a level or filtering on related views, separate lists under the rows of a level, lists side by side, charts with more than one value or series, cross tabs with more than one value, more than two row fields or more than one column field, chart types other than bar, line and pie, data that is not in the schema below.
+ 
+ Expression rules (DevExpress criteria language):
+ - masterFields may use ONLY columns of the master view, e.g. [InvoiceNumber], or functions over them: FormatString('{0:d}', [InvoiceDate]).
+@@ -72,6 +75,7 @@ Expression rules (DevExpress criteria language):
+ - Computed columns may use + - * / and parentheses, e.g. [Quantity] * [UnitPrice] * (1 - [Discount] / 100).
+ - totals use aggregates over the innermost level's rows: Sum(expr), Count(), Avg(expr); literals allowed, e.g. Sum(...) * 0.21.
+ - "per" of a total answers "one total for each what?" in the user's words, as a view name: "at the bottom of each invoice: subtotal" and "invoice total" are "Invoices", also when the items sit under the invoice's orders (the total then covers ALL its orders); "order total" is "Orders". Never the innermost view. Null without levels.
++- Two or more separate lists under each masterView row (per customer a list of the orders, and below it a list of all items ordered) go in "lists", in the order they print. Each has a title, its own "levels" starting from masterView, and its own "totals"; the report's own "levels" and "totals" are then []. Details of each row of a list (the items of each order, under that order) are a deeper level of that list, not a second list.
+ - A chart shows one value split by one field. "view" is the view whose rows are added up or counted: masterView or a view below it, also when the report has no table of it, e.g. "OrderItems" for revenue, "Orders" for a number of orders. "value" is one Sum(expr), Avg(expr) or Count() over those rows and "by" is one field (a person: the first and last name joined with + into one), both written from a row of "view", e.g. "by": "[OrderItemsOrders].[OrderDate]" with "period": "month". "period" is for dates only and required there. "per" is masterView for a chart per masterView row, null for one chart at the end of the report over everything; when the user does not say which, masterView if pagePerMasterRow, else null.
+ - A cross tab shows one value split by one or two fields down the side ("rows", the outer one first) and one field across the top ("column"), and adds its own totals. "per", "view", "value", "by" and "period" work as for a chart. "totalLabel" is the word for its totals, e.g. "Total".
+ - A report that is only a chart or a cross tab has "masterFields": [], "levels": [], "totals": [] and "pagePerMasterRow": false. Its masterView is the "view" of that chart or cross tab, or the view above it that has the column of the filter.
+@@ -214,12 +218,14 @@ Expression rules (DevExpress criteria language):
+             var masterFields = spec.MasterFields ?? [];
+             var levels = spec.Levels ?? [];
+             var totals = spec.Totals ?? [];
++            var lists = spec.Lists ?? [];
++            if (lists.Any(l => l == null)) return null;
+             if (masterFields.Any(f => string.IsNullOrWhiteSpace(f?.Expression)) ||
+-                totals.Any(t => string.IsNullOrWhiteSpace(t?.Expression)) ||
++                totals.Concat(lists.SelectMany(l => l.Totals ?? [])).Any(t => string.IsNullOrWhiteSpace(t?.Expression)) ||
+                 (spec.Charts ?? []).Any(c => string.IsNullOrWhiteSpace(c?.View) || string.IsNullOrWhiteSpace(c.Value) || string.IsNullOrWhiteSpace(c.By)) ||
+                 (spec.CrossTabs ?? []).Any(c => string.IsNullOrWhiteSpace(c?.View) || string.IsNullOrWhiteSpace(c.Value) || string.IsNullOrWhiteSpace(c.Column?.By) ||
+                     c.Rows is not { Count: > 0 } || c.Rows.Any(r => string.IsNullOrWhiteSpace(r?.By))) ||
+-                levels.Any(l => string.IsNullOrWhiteSpace(l?.Relation) ||
++                levels.Concat(lists.SelectMany(l => l.Levels ?? [])).Any(l => string.IsNullOrWhiteSpace(l?.Relation) ||
+                     (l.HeaderFields ?? []).Any(f => string.IsNullOrWhiteSpace(f?.Expression)) ||
+                     (l.Columns ?? []).Any(c => string.IsNullOrWhiteSpace(c?.Expression))))
+                 return null;
+@@ -230,13 +236,17 @@ Expression rules (DevExpress criteria language):
+                 Parameter = string.IsNullOrWhiteSpace(spec.Parameter?.Column) ? null : spec.Parameter,
+                 Omitted = (spec.Omitted ?? []).Where(o => !string.IsNullOrWhiteSpace(o)).ToList(),
+                 MasterFields = masterFields,
+-                Levels = levels.Select(l => l with
+-                {
+-                    HeaderFields = l.HeaderFields ?? [],
+-                    Columns = (l.Columns ?? []).Select(c => c with { Header = c.Header ?? "" }).ToList(),
+-                }).ToList(),
+-                Totals = totals.Select(t => t with { Label = t.Label ?? "" }).ToList(),
++                Levels = Filled(levels),
++                Totals = Labelled(totals),
++                Lists = lists.Select(l => l with { Levels = Filled(l.Levels ?? []), Totals = Labelled(l.Totals ?? []) }).ToList(),
+             };
++
++            static List<LevelSpec> Filled(List<LevelSpec> levels) => levels.Select(l => l with
++            {
++                HeaderFields = l.HeaderFields ?? [],
++                Columns = (l.Columns ?? []).Select(c => c with { Header = c.Header ?? "" }).ToList(),
++            }).ToList();
++            static List<TotalSpec> Labelled(List<TotalSpec> totals) => totals.Select(t => t with { Label = t.Label ?? "" }).ToList();
+         }
+ 
+         public static XtraReport BuildReport(ReportSpec spec, SchemaInfo schema,
+@@ -262,10 +272,11 @@ Expression rules (DevExpress criteria language):
+         private static XtraReport Build(ReportSpec spec, SchemaInfo schema,
+             string connectionName, DataConnectionParametersBase connectionParams, float PageWidth)
+         {
+-            // Models also put the table on a middle level and leave the innermost one without columns,
+-            // which printed no rows at all. The empty levels go; ResolveLevels adds what is needed.
+-            var tableLevel = spec.Levels.FindLastIndex(l => l.Columns.Count > 0);
+-            if (tableLevel >= 0) spec = spec with { Levels = spec.Levels.Take(tableLevel + 1).ToList() };
++            // The report's own levels are the first list, the one without a title.
++            var lists = (spec.Lists ?? []).ToList();
++            if (spec.Levels.Count > 0) lists.Insert(0, new ListSpec(null, spec.Levels, spec.Totals));
++            else if (lists.Count > 0 && spec.Totals.Count > 0)
++                throw new InvalidOperationException("With \"lists\", a total belongs in the \"totals\" of the list it adds up; the report's own \"totals\" must be [].");
+ 
+             var dataSource = SchemaSqlDataSourceFactory.Create(schema, connectionName, connectionParams);
+             var report = new XtraReport { DataSource = dataSource, DataMember = spec.MasterView };
+@@ -295,8 +306,8 @@ Expression rules (DevExpress criteria language):
+             // A chart or cross tab between the rows breaks a table.
+             var chartPerRow = (spec.Charts ?? []).Select(c => c.Per).Concat((spec.CrossTabs ?? []).Select(c => c.Per)).Any(per => !string.IsNullOrWhiteSpace(per));
+             // A report of only a chart or cross tab at the end would get a blank page per row.
+-            if (spec.Levels.Count == 0 && rootFields.Count == 0 && !chartPerRow) spec = spec with { PagePerMasterRow = false };
+-            if (spec.Levels.Count == 0 && !spec.PagePerMasterRow && !chartPerRow && rootFields.Count > 0)
++            if (lists.Count == 0 && rootFields.Count == 0 && !chartPerRow) spec = spec with { PagePerMasterRow = false };
++            if (lists.Count == 0 && !spec.PagePerMasterRow && !chartPerRow && rootFields.Count > 0)
+             {
+                 var listColumns = rootFields.Select(AsColumn).ToList();
+                 var listHeader = new GroupHeaderBand { HeightF = 26, Name = "hdr_" + spec.MasterView, RepeatEveryPage = true };
+@@ -311,78 +322,19 @@ Expression rules (DevExpress criteria language):
+             }
+             report.Bands.Add(rootDetail);
+ 
+-            var (levels, totals) = ResolveLevels(spec, relations, columns, SchemaSqlDataSourceFactory.BuildCollectionRelations(schema));
+-
+-            // Levels that print nothing themselves do not split the table: its header goes above them.
+-            var headerLevel = levels.Count - 1;
+-            while (headerLevel > 0 && levels[headerLevel - 1].Level.HeaderFields.Count == 0) headerLevel--;
+-
+-            // One DetailReportBand per level, each NESTED in the previous one. A single band with the
+-            // full path iterates only the FIRST row of an intermediate level, so every other order of a
+-            // customer vanished without a warning (RPT-018). DataMember is the absolute path from the
+-            // master view, also for a nested band; the explicit DataSource is needed on every band,
+-            // without it only the first detail row prints.
+-            var bands = new List<DetailReportBand>();
+-            var path = spec.MasterView;
+-            for (int i = 0; i < levels.Count; i++)
+-            {
+-                var level = levels[i].Level;
+-                path += "." + level.Relation;
+-                var band = new DetailReportBand
+-                {
+-                    Name = "level_" + level.Relation,
+-                    DataSource = report.DataSource,
+-                    DataMember = path,
+-                };
+-                // A row without children prints nothing here, not one blank child row.
+-                band.ReportPrintOptions.PrintOnEmptyDataSource = false;
+-
+-                var tableColumns = levels[^1].Level.Columns;
+-                if (i == headerLevel && tableColumns.Count > 0)
+-                {
+-                    var columnsHeader = new GroupHeaderBand { HeightF = 26, Name = "hdr_" + level.Relation };
+-                    columnsHeader.Controls.Add(BuildRow(tableColumns, PageWidth, isHeader: true));
+-                    band.Bands.Add(columnsHeader);
+-                }
+-
+-                if (i < levels.Count - 1)
+-                {
+-                    band.Bands.Add(FieldsBand(level.HeaderFields, PageWidth));
+-                }
+-                else
+-                {
+-                    // ponytail: the innermost level's headerFields have no band to live in (its rows ARE
+-                    // the table) — the prompt forbids them; if a model still emits them they are dropped.
+-                    var detail = new DetailBand { HeightF = tableColumns.Count > 0 ? 24 : 0 };
+-                    if (tableColumns.Count > 0) detail.Controls.Add(BuildRow(tableColumns, PageWidth, isHeader: false));
+-                    band.Bands.Add(detail);
+-                }
+-                (bands.Count > 0 ? bands[^1].Bands : report.Bands).Add(band);
+-                bands.Add(band);
+-            }
+-
+             // The views the report reads; the others leave the data source below (RPT-022).
+             var views = new HashSet<string> { spec.MasterView };
+             var readsParentRow = false;
+             foreach (var field in rootFields) Use(field.Expression, spec.MasterView);
+-            foreach (var (level, entity) in levels)
+-            {
+-                views.Add(entity);
+-                foreach (var expression in level.HeaderFields.Select(f => f.Expression).Concat(level.Columns.Select(c => c.Expression)))
+-                    Use(expression, entity);
+-            }
+ 
+-            // A total per row of level N (-1 is the master row) sits in the footer of the band below it.
+-            if (levels.Count > 0)
+-                foreach (var group in totals.GroupBy(t => OwnerLevel(t, spec, levels)))
+-                {
+-                    var rows = group.Select(t => t with { Expression = TotalExpression(t.Expression, group.Key, spec.MasterView, levels, relations) }).ToList();
+-                    foreach (var total in rows) Use(total.Expression, levels[group.Key + 1].Entity);
+-                    bands[group.Key + 1].Bands.Add(TotalsBand(new GroupFooterBand(), rows, PageWidth));
+-                }
+-            else if (totals.Count > 0)
++            var collections = SchemaSqlDataSourceFactory.BuildCollectionRelations(schema);
++            var listEntities = new List<List<string>>();
++            foreach (var list in lists) listEntities.Add(AddList(list, number: listEntities.Count + 1));
++
++            if (lists.Count == 0 && spec.Totals.Count > 0)
+             {
+                 // No level to total per: the totals cover all master rows.
++                var (_, totals) = ResolveLevels(spec, relations, columns, collections);
+                 if (totals.FirstOrDefault(t => !string.IsNullOrWhiteSpace(t.Per) && t.Per != spec.MasterView) is TotalSpec unknown)
+                     throw new InvalidOperationException($"Total '{unknown.Label}': \"per\" is '{unknown.Per}', but the report has no levels.");
+                 foreach (var total in totals) Use(total.Expression, spec.MasterView);
+@@ -394,12 +346,101 @@ Expression rules (DevExpress criteria language):
+                 rootDetail.PageBreak = PageBreak.BeforeBandExceptFirstEntry;
+ 
+             if (!readsParentRow) SchemaSqlDataSourceFactory.KeepOnly(dataSource, views);
+-            var levelEntities = levels.Select(l => l.Entity).ToList();
+-            ChartBuilder.Add(report, schema, spec, levelEntities, PageWidth);
+-            CrossTabBuilder.Add(report, schema, spec, levelEntities, PageWidth);
++            ChartBuilder.Add(report, schema, spec, listEntities, PageWidth);
++            CrossTabBuilder.Add(report, schema, spec, listEntities, PageWidth);
+             SchemaSqlDataSourceFactory.SelectMasterRows(report, schema, spec.Filter, spec.Parameter);
+             return report;
+ 
++            // The bands of one list, below those of the lists before it; returns the entities of its levels.
++            List<string> AddList(ListSpec list, int number)
++            {
++                // Models also put the table on a middle level and leave the innermost one without columns,
++                // which printed no rows at all. The empty levels go; ResolveLevels adds what is needed.
++                var tableLevel = list.Levels.FindLastIndex(l => l.Columns.Count > 0);
++                if (tableLevel < 0 && list.Levels.SkipLast(1).All(l => l.HeaderFields.Count == 0))
++                    throw new InvalidOperationException($"The list {(string.IsNullOrWhiteSpace(list.Title) ? "" : $"'{list.Title}' ")}prints nothing: its innermost level needs \"columns\".");
++                var part = spec with { Levels = tableLevel < 0 ? list.Levels : list.Levels.Take(tableLevel + 1).ToList(), Totals = list.Totals };
++                var (levels, totals) = ResolveLevels(part, relations, columns, collections);
++                var suffix = number == 1 ? "" : "_" + number; // two lists can read the same relation
++
++                // Levels that print nothing themselves do not split the table: its header goes above them.
++                var headerLevel = levels.Count - 1;
++                while (headerLevel > 0 && levels[headerLevel - 1].Level.HeaderFields.Count == 0) headerLevel--;
++
++                // One DetailReportBand per level, each NESTED in the previous one. A single band with the
++                // full path iterates only the FIRST row of an intermediate level, so every other order of a
++                // customer vanished without a warning (RPT-018). DataMember is the absolute path from the
++                // master view, also for a nested band; the explicit DataSource is needed on every band,
++                // without it only the first detail row prints.
++                var bands = new List<DetailReportBand>();
++                var path = spec.MasterView;
++                for (int i = 0; i < levels.Count; i++)
++                {
++                    var level = levels[i].Level;
++                    path += "." + level.Relation;
++                    var band = new DetailReportBand
++                    {
++                        Name = "level_" + level.Relation + suffix,
++                        DataSource = report.DataSource,
++                        DataMember = path,
++                    };
++                    // A row without children prints nothing here, not one blank child row.
++                    band.ReportPrintOptions.PrintOnEmptyDataSource = false;
++
++                    var hasTitle = !string.IsNullOrWhiteSpace(list.Title);
++                    if (i == 0 && (hasTitle || number > 1))
++                    {
++                        // Above the column headers (a higher level is further out), and not alone at the bottom of a page.
++                        var title = new GroupHeaderBand { Name = "title_" + level.Relation + suffix, HeightF = hasTitle ? 34 : 12, Level = 1, GroupUnion = GroupUnion.WithFirstDetail };
++                        if (hasTitle) title.Controls.Add(new XRLabel { Text = list.Title, WidthF = PageWidth, HeightF = 22, TopF = 10, Font = new Font("Segoe UI", 11, FontStyle.Bold) });
++                        band.Bands.Add(title);
++                    }
++
++                    var tableColumns = levels[^1].Level.Columns;
++                    if (i == headerLevel && tableColumns.Count > 0)
++                    {
++                        var columnsHeader = new GroupHeaderBand { HeightF = 26, Name = "hdr_" + level.Relation + suffix };
++                        if (lists.Count > 1) columnsHeader.GroupUnion = GroupUnion.WithFirstDetail;
++                        columnsHeader.Controls.Add(BuildRow(tableColumns, PageWidth, isHeader: true));
++                        band.Bands.Add(columnsHeader);
++                    }
++
++                    if (i < levels.Count - 1)
++                    {
++                        var fields = FieldsBand(level.HeaderFields, PageWidth);
++                        // A row that prints nothing does not hold the title; with the rows below it, it does.
++                        fields.KeepTogetherWithDetailReports = lists.Count > 1;
++                        band.Bands.Add(fields);
++                    }
++                    else
++                    {
++                        // ponytail: the innermost level's headerFields have no band to live in (its rows ARE
++                        // the table) — the prompt forbids them; if a model still emits them they are dropped.
++                        var detail = new DetailBand { HeightF = tableColumns.Count > 0 ? 24 : 0 };
++                        if (tableColumns.Count > 0) detail.Controls.Add(BuildRow(tableColumns, PageWidth, isHeader: false));
++                        band.Bands.Add(detail);
++                    }
++                    (bands.Count > 0 ? bands[^1].Bands : report.Bands).Add(band);
++                    bands.Add(band);
++                }
++
++                foreach (var (level, entity) in levels)
++                {
++                    views.Add(entity);
++                    foreach (var expression in level.HeaderFields.Select(f => f.Expression).Concat(level.Columns.Select(c => c.Expression)))
++                        Use(expression, entity);
++                }
++
++                // A total per row of level N (-1 is the master row) sits in the footer of the band below it.
++                foreach (var group in totals.GroupBy(t => OwnerLevel(t, part, levels)))
++                {
++                    var rows = group.Select(t => t with { Expression = TotalExpression(t.Expression, group.Key, spec.MasterView, levels, relations) }).ToList();
++                    foreach (var total in rows) Use(total.Expression, levels[group.Key + 1].Entity);
++                    bands[group.Key + 1].Bands.Add(TotalsBand(new GroupFooterBand(), rows, PageWidth));
++                }
++                return levels.Select(l => l.Entity).ToList();
++            }
++
+             void Use(string expression, string entity)
+             {
+                 // The walk skips ^ paths (the parent row), so what they read is not known: keep every view.
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ViewQuery.cs b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ViewQuery.cs
+index e6a8fa8..b9eaf05 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ViewQuery.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ViewQuery.cs
+@@ -18,10 +18,10 @@ namespace XafAIReportDesigner.Module.Services
+         /// <param name="what">What the query is for, as it is named in a refusal.</param>
+         /// <param name="splits">The fields the value is split by, each with the name of its column in the query.</param>
+         /// <param name="numbersAsText">Numbers become text like the other fields, with "(none)" for a missing one. False keeps them in number order.</param>
+-        /// <param name="levelEntities">The report's own levels, outermost first: the query takes the same way up to the master row.</param>
++        /// <param name="listEntities">The levels of each of the report's lists, outermost first: the query takes the same way up to the master row.</param>
+         public static (SelectQuery Query, Aggregate Function, List<DateTimeMeasureUnit?> Periods) Build(string what, string name, string? per,
+             string viewName, string valueExpression, List<(string Column, SplitSpec Split)> splits, bool numbersAsText,
+-            SchemaInfo schema, string masterView, List<string> levelEntities)
++            SchemaInfo schema, string masterView, List<List<string>> listEntities)
+         {
+             var perMaster = !string.IsNullOrWhiteSpace(per);
+             if (perMaster && per != masterView) throw Refuse($"\"per\" is '{per}', it can only be '{masterView}' or null.");
+@@ -142,10 +142,9 @@ namespace XafAIReportDesigner.Module.Services
+             {
+                 if (view == masterView)
+                     return !perMaster ? "" : throw Refuse($"one per {masterView} row over {masterView} rows has one row each. Set \"per\" to null or \"view\" to a view below {masterView}.");
+-                var level = levelEntities.IndexOf(view);
+-                if (level >= 0)
++                if (listEntities.FirstOrDefault(l => l.Contains(view)) is { } levels)
+                 {
+-                    var entities = levelEntities.Take(level + 1).Reverse().Append(masterView).ToList();
++                    var entities = levels.Take(levels.IndexOf(view) + 1).Reverse().Append(masterView).ToList();
+                     var steps = entities.Zip(entities.Skip(1)).Select(p => ReportSpecTranslator.LookupTo(p.Second, p.First, relations)).ToList();
+                     if (steps.All(s => s != null)) return string.Join(".", steps);
+                 }
+diff --git a/poc/nesting-check.cs b/poc/nesting-check.cs
+index 2c9bd08..123177d 100644
+--- a/poc/nesting-check.cs
++++ b/poc/nesting-check.cs
+@@ -141,6 +141,88 @@ foreach (var (filter, sql) in new[]
+     using (var report = ReportSpecTranslator.BuildReport(orderList with { Filter = filter }, schema, "nesting-check", parameters))
+         Equal(Scalar($"SELECT count(*) FROM \"Orders\" WHERE {sql}"), Count(Print(report), "LISTROW"), $"filter {filter}");
+ 
++// RPT-029: several lists under each employee, below each other, each with its own rows and totals.
++// The orders come twice: as a list of their own, and as the level above the items.
++List<LevelSpec> itemLevels = [new("EmployeesOrders", [], []), new("OrdersOrderItems", [], [new ColumnSpec("'ITEMROW'", "Item", null, false), new ColumnSpec("[Quantity]", "Quantity", null, true)])];
++var lists = new ReportSpec("Lists", "Employees", true, [new FieldSpec("'MASTERROW' + [LastName]", null, null)], [], [], Lists:
++[
++    new ListSpec("TITLEORDERS", [new("EmployeesOrders", [], [new ColumnSpec("'ORDERROW' + [ShipCity]", "Order", null, false)])],
++        [new TotalSpec("", "Count()", "ORDERS{0:0.0000}", "Employees"), new TotalSpec("", "Sum([Freight])", "FREIGHT{0:0.0000}", "Employees")]),
++    new ListSpec("TITLETERRITORIES", [new("EmployeesEmployeeTerritories", [], [new ColumnSpec("'AREAROW' + [EmployeeTerritoriesTerritories].[Name]", "Area", null, false)])],
++        [new TotalSpec("", "Count()", "AREAS{0:0.0000}")]),
++    new ListSpec("TITLEITEMS", itemLevels, [new TotalSpec("", $"Sum({Amount})", "AMOUNT{0:0.0000}", "Employees")]),
++]);
++using (var built = ReportSpecTranslator.BuildReport(lists, schema, "nesting-check", parameters))
++using (var layout = new MemoryStream())
++using (var loaded = new DevExpress.XtraReports.UI.XtraReport())
++{
++    var issues = SchemaSqlDataSourceFactory.ValidateBindings(built, schema);
++    Equal(0, issues.Count, "lists: no issues " + string.Join("\n", issues));
++    ReportSpecTranslator.AttachSpec(built, "{}", "p");
++    built.SaveLayoutToXml(layout);
++    layout.Position = 0;
++    loaded.LoadLayoutFromXml(layout);
++    Equal(0, ReportSpecTranslator.HasManualEdits(loaded) ? 1 : 0, "lists: save and load is not a manual edit");
++    ((DevExpress.DataAccess.Sql.SqlDataSource)loaded.DataSource).ConnectionParameters = parameters;
++    foreach (var bands in loaded.AllControls<DevExpress.XtraReports.UI.DetailReportBand>()) bands.DataSource = loaded.DataSource;
++    foreach (var report in new[] { built, loaded })
++    {
++        var name = report == built ? "lists" : "lists, after save and load";
++        var text = Print(report);
++        // Per employee, so that a row under the wrong employee or in the wrong list counts as an error.
++        var blocks = Regex.Split(text, "MASTERROW").Skip(1).ToList();
++        Equal(Scalar("""SELECT count(*) FROM "Employees" """), blocks.Count, $"{name}: one block per employee");
++        foreach (var block in blocks)
++        {
++            var employee = Regex.Match(block, @"^[^\r\n\t"",]+").Value.Trim();
++            var where = $"""WHERE e."LastName" = '{employee.Replace("'", "''")}'""";
++            var orders = Scalar($"""SELECT count(*) FROM "Employees" e JOIN "Orders" o ON o."EmployeeId" = e."ID" {where}""");
++            var areas = Scalar($"""SELECT count(*) FROM "Employees" e JOIN "EmployeeTerritories" t ON t."EmployeeId" = e."ID" {where}""");
++            var items = Scalar($"""SELECT count(*) FROM "Employees" e JOIN "Orders" o ON o."EmployeeId" = e."ID" JOIN "OrderItems" i ON i."OrderId" = o."ID" {where}""");
++            Equal(orders, Count(block, "ORDERROW"), $"{name}: orders of {employee}");
++            Equal(areas, Count(block, "AREAROW"), $"{name}: territories of {employee}");
++            Equal(items, Count(block, "ITEMROW"), $"{name}: items of {employee}");
++            // A list without rows prints nothing, its title included; the others print in the order of the spec.
++            string[] expected = [.. Enumerable.Repeat("TITLEORDERS", orders > 0 ? 1 : 0), .. Enumerable.Repeat("ORDERROW", orders), .. Enumerable.Repeat("TITLETERRITORIES", areas > 0 ? 1 : 0),
++                .. Enumerable.Repeat("AREAROW", areas), .. Enumerable.Repeat("TITLEITEMS", orders > 0 ? 1 : 0), .. Enumerable.Repeat("ITEMROW", items)];
++            Equal(1, Regex.Matches(block, "TITLE[A-Z]+|[A-Z]+ROW").Select(m => m.Value).SequenceEqual(expected) ? 1 : 0, $"{name}: {employee}: each list whole, in order");
++        }
++        Amounts("""SELECT count(*) FROM "Orders" WHERE "EmployeeId" IS NOT NULL GROUP BY "EmployeeId" """, text, "ORDERS", $"{name}: number of orders per employee");
++        Amounts("""SELECT sum("Freight") FROM "Orders" WHERE "EmployeeId" IS NOT NULL GROUP BY "EmployeeId" """, text, "FREIGHT", $"{name}: freight per employee");
++        Amounts("""SELECT count(*) FROM "EmployeeTerritories" GROUP BY "EmployeeId" """, text, "AREAS", $"{name}: number of territories per employee");
++        Amounts($"""SELECT sum({SqlAmount}) FROM "Orders" o JOIN "OrderItems" i ON i."OrderId" = o."ID" WHERE o."EmployeeId" IS NOT NULL GROUP BY o."EmployeeId" """, text, "AMOUNT", $"{name}: amount per employee");
++    }
++    if (args.Length > 1) built.ExportToPdf(args[1]);
++}
++// Without page breaks the lists start anywhere on a page: no title may stand alone at the bottom.
++for (var blank = 0; blank < 12; blank++)
++    using (var report = ReportSpecTranslator.BuildReport(lists with { PagePerMasterRow = false, MasterFields = [.. lists.MasterFields, .. Enumerable.Range(0, blank).Select(n => new FieldSpec($"'line {n}'", null, null))] }, schema, "nesting-check", parameters))
++    {
++        report.CreateDocument();
++        var alone = report.Pages.Cast<Page>().Count(page =>
++        {
++            var texts = Texts(page).ToList();
++            return new[] { ("TITLEORDERS", "ORDERROW"), ("TITLETERRITORIES", "AREAROW"), ("TITLEITEMS", "ITEMROW") }.Any(p => texts.LastIndexOf(p.Item1) > texts.FindLastIndex(t => t.StartsWith(p.Item2)));
++        });
++        Equal(0, alone, $"lists, {blank} extra lines: pages with a title and no row below it");
++    }
++// Some invoices have no orders: both lists stay away there, with their titles.
++var invoiceLists = new ReportSpec("Lists", "Invoices", true, [new FieldSpec("'MASTERROW'", null, null)], [], [], Lists:
++    [new ListSpec("TITLEORDERS", [new("InvoicesOrders", [], [new ColumnSpec("'ORDERROW'", "Order", null, false)])], []), new ListSpec("TITLEITEMS", twoLevels, [])]);
++using (var report = ReportSpecTranslator.BuildReport(invoiceLists, schema, "nesting-check", parameters))
++{
++    var text = Print(report);
++    var withOrders = Scalar("""SELECT count(DISTINCT "InvoiceId") FROM "Orders" """);
++    Equal(Scalar("""SELECT count(*) FROM "Invoices" """), Count(text, "MASTERROW"), "invoice lists: every invoice printed");
++    Equal(withOrders, Count(text, "TITLEORDERS"), "invoice lists: a title only where the list has rows");
++    Equal(withOrders, Count(text, "TITLEITEMS"), "invoice lists: also for the second list");
++    Equal(Scalar("""SELECT count(*) FROM "Orders" WHERE "InvoiceId" IS NOT NULL"""), Count(text, "ORDERROW"), "invoice lists: every order printed");
++    Equal(itemsPerInvoice, Count(text, "ITEMROW"), "invoice lists: every item printed");
++}
++// A chart finds its way up through the list that has its view.
++using (var report = ReportSpecTranslator.BuildReport(lists with { Charts = [new ChartSpec("bar", "Revenue", "Employees", "OrderItems", $"Sum({Amount})", "[OrderItemsProducts].[Name]", null, null)] }, schema, "nesting-check", parameters))
++    Equal(0, SchemaSqlDataSourceFactory.ValidateBindings(report, schema).Count, "lists with a chart under them");
++
+ Console.WriteLine("nesting-check: all assertions passed");
+ return 0;
+ 
+@@ -186,11 +268,13 @@ void Amounts(string sql, string text, string tag, string what)
+     Environment.Exit(1);
+ }
+ 
+-static bool HasText(Page page, string text)
++static bool HasText(Page page, string text) => Texts(page).Contains(text);
++
++// In the order they were printed.
++static IEnumerable<string> Texts(Page page)
+ {
+     var bricks = new DevExpress.XtraPrinting.Native.NestedBrickIterator(page.InnerBricks);
+-    while (bricks.MoveNext()) if (bricks.CurrentBrick is VisualBrick brick && brick.Text == text) return true;
+-    return false;
++    while (bricks.MoveNext()) if (bricks.CurrentBrick is VisualBrick { Text: string text }) yield return text;
+ }
+ 
+ static string Print(DevExpress.XtraReports.UI.XtraReport report)
+diff --git a/poc/prompt-check.cs b/poc/prompt-check.cs
+index 5ca6ca8..fbf9806 100644
+--- a/poc/prompt-check.cs
++++ b/poc/prompt-check.cs
+@@ -1,6 +1,6 @@
+ #:project ../XafAIReportDesigner/XafAIReportDesigner.Module/XafAIReportDesigner.Module.csproj
+ #:property PublishAot=false
+-// Which rows does the model give a total to, and which chart or cross tab does it make? Prompts that differ from the examples in the system
++// Which rows does the model give a total to, and which lists, charts and cross tabs does it make? Prompts that differ from the examples in the system
+ // prompt. Run it after ANY change to that text: an unrelated line once moved 12 of 15 invoice
+ // totals to the orders. Costs API credit; needs the xaf-postgres container.
+ // Run from the repo root:  dotnet run poc/prompt-check.cs -- <runs per prompt> [model]
+@@ -34,6 +34,11 @@ var parameters = new PostgreSqlConnectionParameters("localhost", 5432, "xafairep
+     ("One page per customer with company name and city, the orders with their items, and under it a cross tab of the revenue per product category by month.", "cross tab per Customers: OrderItems Sum, category by month"),
+     ("List of employees with their title. At the end a matrix of the number of orders: employees down the side, order status across the top.", "one cross tab: Orders Count, employee by status"),
+     ("Cross tab of quantity and revenue side by side, per supplier by year.", "cross tab with one of the two, the other omitted"),
++    // Several lists under each record (RPT-029). The prompts above must get none.
++    ("One page per employee with name and title. Under it first the orders they handled (date, customer, freight) with the total freight, and below that a separate list of their territories with the region.", "2 lists per Employees: Orders with a freight total, EmployeeTerritories"),
++    ("Per leverancier twee lijstjes onder elkaar: eerst de producten met prijs, daarna alle bestelregels van die producten met datum, aantal en bedrag, met onderaan het totaalbedrag.", "2 lists per Suppliers: Products, Products>OrderItems with a total per Suppliers"),
++    ("Per product category: the products with price and stock, then below it the suppliers of those products, then a bar chart of the revenue per month.", "2 lists per Categories: Products twice, chart per Categories"),
++    ("Customers with their orders; under every order its items, and under every order also a second list with the suppliers of those items.", "the list under every order omitted, or made per customer and said so"),
+ ];
+ foreach (var (prompt, owner) in cases)
+ {
+@@ -47,6 +52,7 @@ foreach (var (prompt, owner) in cases)
+             if (r.Report == null) return "NO REPORT";
+             var s = JsonSerializer.Deserialize<ReportSpec>(r.SpecJson!)!;
+             return $"{s.MasterView}>{string.Join(">", s.Levels.Select(l => l.Relation + (l.HeaderFields.Count > 0 ? "+" : "")))} per {string.Join(",", s.Totals.Select(t => t.Per).Distinct())} issues {r.Issues!.Count}"
++                + string.Concat((s.Lists ?? []).Select(l => $"\n       list '{l.Title}': {string.Join(">", l.Levels.Select(x => x.Relation + (x.HeaderFields.Count > 0 ? "+" : "")))} ({string.Join(", ", l.Levels[^1].Columns.Select(c => c.Expression))}) totals {string.Join(", ", l.Totals.Select(t => $"{t.Expression} per {t.Per}"))}"))
+                 + string.Concat((s.Charts ?? []).Select(c => $"\n       {c.Type} per {c.Per ?? "-"}: {c.View} {c.Value} by {c.By} {c.Period}"))
+                 + string.Concat((s.CrossTabs ?? []).Select(c => $"\n       cross tab per {c.Per ?? "-"}: {c.View} {c.Value} rows {string.Join(" + ", c.Rows.Select(x => $"{x.By} {x.Period} '{x.Label}'"))} by {c.Column.By} {c.Column.Period} '{c.TotalLabel}' master fields {s.MasterFields.Count} filter {s.Filter}"))
+                 + string.Concat((s.Omitted ?? []).Select(o => "\n       omitted: " + o)) + refused;
+diff --git a/poc/translator-check.cs b/poc/translator-check.cs
+index ff6721d..4370dc0 100644
+--- a/poc/translator-check.cs
++++ b/poc/translator-check.cs
+@@ -253,6 +253,30 @@ void ParameterEdit(string column, string what, bool edited, Action<(DevExpress.X
+ var chatty = ReportSpecTranslator.ParseSpec("""Here it is: ```json {"masterView":"Orders","filter":" ","omitted":["sorting",""]} ``` Enjoy.""");
+ Assert(chatty is { MasterView: "Orders", Filter: null, Omitted: ["sorting"] }, "ParseSpec ignores text around the JSON and empty entries", []);
+ 
++// 10. RPT-029: several lists under each master row.
++const string TwoLists = """
++    {"masterView":"Employees","pagePerMasterRow":false,"masterFields":[{"expression":"[LastName]"}],"levels":[],"totals":[],"lists":[
++      {"title":"Orders","levels":[{"relation":"EmployeesOrders","columns":[{"expression":"[OrderDate]","header":"Date"}]}],"totals":[{"label":"Number","expression":"Count()","per":"Employees"}]},
++      {"title":"Items","levels":[{"relation":"EmployeesOrders","columns":[{"expression":"[OrdersOrderItems].[Quantity]","header":"Quantity"}]}]}]}
++    """;
++var two = ReportSpecTranslator.ParseSpec(TwoLists)!;
++var twoReport = ReportSpecTranslator.BuildReport(two, schema, "X", conn);
++Assert(Issues(two).Count == 0, "two lists give no issue", Issues(two));
++Assert(twoReport.Bands.OfType<DetailReportBand>().Select(b => b.DataMember).SequenceEqual(["Employees.EmployeesOrders", "Employees.EmployeesOrders"]), "two lists over the same relation are two bands side by side", []);
++var bandNames = twoReport.AllControls<Band>().Select(b => b.Name).Where(b => b != "").ToList();
++Assert(bandNames.Distinct().Count() == bandNames.Count, "their bands have different names", bandNames);
++Assert(twoReport.Bands.OfType<DetailReportBand>().Last().Bands.OfType<DetailReportBand>().Single().DataMember == "Employees.EmployeesOrders.OrdersOrderItems", "a list gets its missing level too", []);
++Assert(twoReport.Bands.OfType<DetailBand>().Single().Controls.OfType<XRTable>().Count() == 0, "with lists the master fields are not a table", []);
++Assert(ReportSpecTranslator.ParseSpec(System.Text.Json.JsonSerializer.Serialize(two))!.Lists!.Count == 2, "the stored spec keeps the lists", []);
++Assert(ReportSpecTranslator.ParseSpec("""{"masterView":"Employees","lists":[null]}""") == null
++    && ReportSpecTranslator.ParseSpec("""{"masterView":"Employees","lists":[{"levels":[{"columns":[]}]}]}""") == null
++    && ReportSpecTranslator.ParseSpec("""{"masterView":"Employees","lists":[{"totals":[{"label":"x"}]}]}""") == null, "ParseSpec fails the roll on a malformed list", []);
++Fails(two with { Totals = [new TotalSpec("Number", "Count()", null, "Employees")] }, "the list it adds up");
++Fails(two with { Lists = [new ListSpec("Empty", [], [])] }, "'Empty' prints nothing");
++Fails(two with { Lists = [new ListSpec("Fields", [new LevelSpec("EmployeesOrders", [new FieldSpec("[OrderDate]", null, null)], [])], [])] }, "'Fields' prints nothing");
++Assert(Issues(two with { Lists = [two.Lists![0], new ListSpec("Bad", [new LevelSpec("EmployeesOrders", [], [new ColumnSpec("[Nope]", "x", null, false)])], [])] }).Any(i => i.Contains("'Nope'")),
++    "an unknown field in the second list is reported", []);
++
+ void Fails(ReportSpec s, string message)
+ {
+     try { ReportSpecTranslator.BuildReport(s, schema, "X", conn); }
