@@ -1,9 +1,5 @@
 using DevExpress.DataAccess.ConnectionParameters;
 using DevExpress.XtraReports.UI;
-using LlmTornado;
-using LlmTornado.Code;
-using LlmTornado.Microsoft.Extensions.AI;
-using Microsoft.Extensions.AI;
 using Npgsql;
 using XafAIReportDesigner.Module.Services;
 
@@ -15,12 +11,9 @@ public record AIReportResult(bool Success, string Message, IReadOnlyList<string>
 
 /// <summary>Web front for the own pipeline: generate/modify a report and save it to ReportDataV2.</summary>
 public sealed class AIReportService(
-    ReflectionSchemaDiscoveryService schemaService, string connectionString, string apiKey, string defaultModel)
+    ReflectionSchemaDiscoveryService schemaService, string connectionString, AIModels models)
 {
     private const string AppConnectionName = "XafAIReportDesigner";
-
-    public string DefaultModel => defaultModel;
-    public static readonly string[] KnownModels = ["gpt-6-luna", "gpt-6.2-sol", "gpt-5.4-mini", "gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.2"];
 
     public async Task<AIReportResult> GenerateAsync(string prompt, string model, string reportName,
         ReportDataV2Store store, Action<string>? setStatus = null)
@@ -74,13 +67,10 @@ public sealed class AIReportService(
         return note != null && result.Success ? result with { Message = note } : result;
     }
 
-    public IChatClient CreateChatClient(string model) =>
-        new TornadoApi([new ProviderAuthentication(LLmProviders.OpenAi, apiKey)]).AsChatClient(model);
-
     private async Task<AIReportResult> RunAsync(string systemPrompt, string userPrompt, string promptToEmbed,
         string model, Func<XtraReport, string> persist, Action<string>? setStatus)
     {
-        var chatClient = CreateChatClient(model);
+        var chatClient = models.CreateChatClient(model);
 
         var b = new NpgsqlConnectionStringBuilder(connectionString);
         var result = await SpecPipeline.RollBestAsync(chatClient, schemaService.Schema,

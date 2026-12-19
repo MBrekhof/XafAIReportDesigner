@@ -132,6 +132,8 @@ Expression rules (DevExpress criteria language):
                 // The web designer adds these on every save; what someone puts in them still counts.
                 if (control is TopMarginBand or BottomMarginBand) continue;
                 var b = control.BoundsF;
+                // Follows from the content and is not saved: a tall one is back at 100 after loading (RPT-026).
+                if (control is DetailReportBand) b.Height = 100;
                 sb.Append(control.GetType().Name).Append(':')
                   .Append(FormattableString.Invariant($"{b.X},{b.Y},{b.Width},{b.Height}"))
                   .Append(':').Append(control.Text).Append(':');

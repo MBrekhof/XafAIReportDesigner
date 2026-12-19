@@ -1,5 +1,3 @@
-#:package LlmTornado@*
-#:package LlmTornado.Microsoft.Extensions.AI@*
 #:package Npgsql@10.0.4
 #:package DevExpress.Reporting.Core@26.2.3
 #:project ../XafAIReportDesigner/XafAIReportDesigner.Module/XafAIReportDesigner.Module.csproj
@@ -14,21 +12,19 @@
 using System.Diagnostics;
 using System.Text.Json;
 using DevExpress.DataAccess.ConnectionParameters;
-using LlmTornado;
-using LlmTornado.Code;
-using LlmTornado.Microsoft.Extensions.AI;
 using Microsoft.Extensions.AI;
 using Npgsql;
 using XafAIReportDesigner.Module.Services;
 
 var scratch = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "generate-poc")).FullName;
 var connString = "Host=localhost;Port=5432;Database=xafaireportdesigner;Username=xaf;Password=xaf123";
-var model = Environment.GetEnvironmentVariable("MODEL_OVERRIDE") ?? "gpt-6-luna";
 var reportName = Environment.GetEnvironmentVariable("REPORT_NAME") ?? "PoC-Invoice";
 
 var config = JsonDocument.Parse(File.ReadAllText(
     @"C:\projects\XafAIReportDesigner\XafAIReportDesigner\XafAIReportDesigner.ReportDesigner\appsettings.Development.json"));
-var apiKey = config.RootElement.GetProperty("OpenAI").GetProperty("ApiKey").GetString()!;
+string? Key(string provider) => config.RootElement.TryGetProperty(provider, out var p) ? p.GetProperty("ApiKey").GetString() : null;
+var models = new AIModels(Key("Anthropic"), Key("OpenAI"), Environment.GetEnvironmentVariable("MODEL_OVERRIDE"));
+var model = models.Default;
 
 var schemaService = new ReflectionSchemaDiscoveryService(
     typeof(XafAIReportDesigner.Module.Attributes.AIVisibleAttribute).Assembly);
@@ -42,11 +38,7 @@ var userPrompt =
     "At the bottom of each invoice: subtotal, 21% VAT, and grand total.";
 
 var stopwatch = Stopwatch.StartNew();
-var api = new TornadoApi(new List<ProviderAuthentication>
-{
-    new ProviderAuthentication(LLmProviders.OpenAi, apiKey),
-});
-IChatClient chatClient = api.AsChatClient(model);
+var chatClient = models.CreateChatClient(model);
 
 Console.WriteLine($"[1] Model: {model} (via LLMTornado). Requesting spec…");
 var systemPrompt = ReportSpecTranslator.BuildSystemPrompt(schemaText);

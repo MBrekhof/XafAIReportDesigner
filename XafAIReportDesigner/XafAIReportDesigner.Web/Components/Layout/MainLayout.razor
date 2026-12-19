@@ -1,5 +1,5 @@
 @inherits LayoutComponentBase
-@inject AIReportService Ai
+@inject AIModels Models
 @inject UiState Ui
 
 <div class="topbar">
@@ -7,7 +7,7 @@
     <span class="spacer"></span>
     <span class="model">
         <span>Model</span>
-        <DxComboBox Data="@AIReportService.KnownModels" @bind-Value="@Ui.Model" InputId="model" />
+        <DxComboBox Data="@Models.Available" @bind-Value="@Ui.Model" InputId="model" />
     </span>
 </div>
 
@@ -16,6 +16,6 @@
 @code {
     protected override void OnInitialized()
     {
-        if (string.IsNullOrEmpty(Ui.Model)) Ui.Model = Ai.DefaultModel;
+        if (string.IsNullOrEmpty(Ui.Model)) Ui.Model = Models.Default;
     }
 }

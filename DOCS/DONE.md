@@ -1,5 +1,12 @@
 # Done
 
+#### RPT-025: Newer models in the benchmark, gpt-6-luna as default (ID: 3632)
+
+Completed 2026-12-19 (commit fb4ea57). Our pipeline was right in 80 of 80 runs with gpt-6.2-sol, gpt-6.1-terra,
+gpt-6-luna and claude-opus-5-5. DevExpress got the invoice right only with claude-opus-5-5, with a workaround, at
+about 215 seconds and $1.80 per report, so we keep our own. Numbers: `DOCS/RPT-020-benchmark.md`. The default
+model moved on to claude-opus-5-5 the same day (RPT-026).
+
 #### RPT-022: Filter, report parameter, omitted list, smaller data source (ID: 3623)
 
 Completed 2026-12-19 (commits bdeab57, bf0af1b, 8ffa77a). A report can have one filter and one value to

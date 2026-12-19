@@ -53,9 +53,11 @@ The seconds and tokens of gpt-6.1-terra on the customers report leave out the ru
 
 **Read by eye, one Opus invoice of each pipeline.** DevExpress's is the nicer document, with a "Bill to" block and a styled table, but its dates print a time ("1/15/2024 12:00:00 AM"). The test data has invoices with orders of several customers. DevExpress printed only the first customer above all items; ours printed each customer with their own items. The script does not check this: "correct" covers rows, amounts and pages.
 
-Totals at the right level (`poc/prompt-check.cs`, 8 runs of six prompts): 48 of 48 for each of the three gpt-6 models. gpt-5.4-mini had 47 of 48. Claude was not tested here.
+Totals at the right level (`poc/prompt-check.cs`, 8 runs of six prompts): 48 of 48 for each of the three gpt-6 models. gpt-5.4-mini had 47 of 48. claude-opus-5-5 also had 48 of 48 (RPT-026).
 
-### The default model is now gpt-6-luna
+### The default model: gpt-6-luna, then claude-opus-5-5
+
+**RPT-026, later the same day:** the default is now claude-opus-5-5, because the app will run on Anthropic keys. It was as good as gpt-6-luna in every test: 20 of 20 in the benchmark (table above), 48 of 48 totals and 20 of 20 changes with Modify. It costs about $0.03 to $0.04 per report; gpt-6-luna stays well under a cent. "Fix Issues with AI" runs on claude-opus-5-5 too, and on gpt-5.4-mini only without an Anthropic key. The rest of this section is about gpt-6-luna, which is in the dropdown when there is an OpenAI key.
 
 It was right in all 20 benchmark runs, is about as fast as gpt-5.4-mini, and costs $0.10 / $0.50 per million input / output tokens instead of $0.75 / $4.50.
 

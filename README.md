@@ -52,10 +52,10 @@ only with Claude Opus 5.5 (`DOCS/RPT-020-benchmark.md`). One DevExpress AI featu
   names containing `/` or `\` are rejected up front (they double as web designer URLs). Saved
   layouts store the connection *name only* and credentials are restored on load.
 - **Fix Issues with AI** — in the designer's error list (Report Design Analyzer), both hosts.
-  DevExpress's feature, always on gpt-5.4-mini: it proposes a repair per error, for example a
+  DevExpress's feature, on claude-opus-5-5: it proposes a repair per error, for example a
   misspelled field, and you approve each change. It sends error texts, field names and
-  expressions, no rows. It calls tools, which gpt-6 models refuse on the Chat Completions API at
-  their default settings, so the model is fixed in the code. An applied fix counts as a hand edit for Modify via AI.
+  expressions, no rows. Without an Anthropic key it runs on gpt-5.4-mini: it calls tools, which
+  gpt-6 models refuse on the Chat Completions API at their default settings. An applied fix counts as a hand edit for Modify via AI.
 - Full DevExpress Report Designer ribbon UI (WinForms).
 - **Web designer** — the same pipeline + the browser Report Designer (`DxReportDesigner`).
   The home page (DevExpress Blazor) lists every report with search, an `AI` badge for
@@ -71,8 +71,9 @@ only with Claude Opus 5.5 (`DOCS/RPT-020-benchmark.md`). One DevExpress AI featu
 
 - .NET 10.0 SDK
 - PostgreSQL (a `postgres:17` container works; seed with `seed-postgres.sql`)
-- OpenAI API key. Any capable model works (default `gpt-6-luna`; pick per generation via
-  the ribbon's Model dropdown).
+- Anthropic API key (default model `claude-opus-5-5`, about $0.04 per report). OpenAI works too:
+  set its key and, when it is the only one, `AI:GenerateModel` to for example `gpt-6-luna`. The
+  Model dropdown shows the models of every provider that has a key.
 - DevExpress 26.2 license
 
 ## Quick Start
@@ -86,9 +87,14 @@ only with Claude Opus 5.5 (`DOCS/RPT-020-benchmark.md`). One DevExpress AI featu
 2. Create `XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/appsettings.Development.json`:
    ```json
    {
+     "AI": {
+       "GenerateModel": "claude-opus-5-5"
+     },
+     "Anthropic": {
+       "ApiKey": "sk-ant-your-key-here"
+     },
      "OpenAI": {
-       "ApiKey": "sk-your-key-here",
-       "GenerateModel": "gpt-6-luna"
+       "ApiKey": ""
      },
      "Database": {
        "ConnectionString": "Host=localhost;Port=5432;Database=xafaireportdesigner;Username=xaf;Password=xaf123",
@@ -98,6 +104,7 @@ only with Claude Opus 5.5 (`DOCS/RPT-020-benchmark.md`). One DevExpress AI featu
    ```
    The web host reads the same file shape from
    `XafAIReportDesigner/XafAIReportDesigner.Web/appsettings.Development.json`.
+   `poc/set-anthropic-key.ps1` asks for the Anthropic key and writes it to both files.
 3. Build and run:
    ```bash
    dotnet build XafAIReportDesigner.slnx
@@ -123,7 +130,7 @@ only with Claude Opus 5.5 (`DOCS/RPT-020-benchmark.md`). One DevExpress AI featu
   pick"). Both work on the report's main table only, and an enum shows its number in the pick
   list. The database applies them to that table; related tables are still loaded whole.
 - Check the totals of a new report: a model can put a total at the wrong level (per order
-  instead of per invoice; gpt-5.4-mini in 1 of 48 test runs, gpt-6-luna in 0 of 48), and not
+  instead of per invoice; gpt-5.4-mini in 1 of 48 test runs, claude-opus-5-5 in 0 of 48), and not
   every such case gives a warning.
 - Reports saved before RPT-021 hold no result schema, so the designer's error list shows errors
   on correct fields. Generate or modify the report again before using *Fix Issues with AI*.
