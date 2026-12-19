@@ -37,7 +37,8 @@ only with Claude Opus 5.5 (`DOCS/RPT-020-benchmark.md`). One DevExpress AI featu
     discards an earlier good one; remaining issues are shown as a warning.
   - `poc/translator-check.cs` — offline self-check of the translator and validator (no LLM, no
     database): `dotnet run poc/translator-check.cs` from the repo root. `poc/store-check.cs`
-    checks the report store against the dev database. `poc/chart-check.cs` compares every bar, point and slice with the dev database. `poc/prompt-check.cs` runs prompts with a
+    checks the report store against the dev database. `poc/chart-check.cs` compares every bar, point and slice with the dev database, and
+    `poc/crosstab-check.cs` every cell and total of a cross tab. `poc/prompt-check.cs` runs prompts with a
     real model; use it after a change of the system prompt.
 - **Modify via AI** (same ribbon group) — spec-level modification for own-pipeline reports: the
   spec JSON travels inside the layout (`XtraReport.Extensions`), the LLM edits the spec, the
@@ -119,7 +120,7 @@ only with Claude Opus 5.5 (`DOCS/RPT-020-benchmark.md`). One DevExpress AI featu
 ## Known limitations
 
 - The own pipeline's spec covers title/master fields/nested levels/columns/totals — the common
-  report shapes, plus simple charts. Exotic layouts (cross-tabs, side-by-side subreports) are not in the
+  report shapes, plus simple charts and cross tabs. Exotic layouts (side-by-side subreports) are not in the
   spec yet; extend `ReportSpec` + `ReportSpecTranslator` as needs appear. The model lists what it
   had to leave out, and both hosts show that after generating. Only the innermost
   level renders as a table; intermediate levels print their fields once per row. A total says
@@ -128,6 +129,11 @@ only with Claude Opus 5.5 (`DOCS/RPT-020-benchmark.md`). One DevExpress AI featu
   or one field. It prints once per main record or once at the end of the report. Several series in one
   chart and other chart types are listed as left out. With more than 15 categories the rest becomes
   one "Other" bar or slice. Averages and periods are all shown.
+- A cross tab shows one value (sum, count or average) with one or two fields down the side and one
+  across the top, with totals. It prints in the same places as a chart, or is the whole report. When
+  it is too wide for the page with the data at the moment of generating (all of it, when the user picks
+  a value later), the whole report becomes landscape. What does not fit then, or later when there is
+  more data, continues on the next page with the row names repeated. Several values side by side are listed as left out.
 - Modify via AI rebuilds from the spec: designer edits are detected (see Features) but not
   merged back into the spec. Font/colour-only edits are not detected.
 - A report can have one filter and one value to choose when it opens ("orders of a country I

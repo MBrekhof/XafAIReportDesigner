@@ -7,15 +7,22 @@ using DevExpress.DataAccess.ConnectionParameters;
 using DevExpress.DataAccess.Sql;
 using DevExpress.XtraReports.Parameters;
 using DevExpress.XtraReports.UI;
+using DevExpress.XtraReports.UI.CrossTab;
 
 namespace XafAIReportDesigner.Module.Services
 {
     public record ReportSpec(string Title, string MasterView, bool PagePerMasterRow,
         List<FieldSpec> MasterFields, List<LevelSpec> Levels, List<TotalSpec> Totals,
-        string? Filter = null, ParameterSpec? Parameter = null, List<string>? Omitted = null, List<ChartSpec>? Charts = null);
+        string? Filter = null, ParameterSpec? Parameter = null, List<string>? Omitted = null, List<ChartSpec>? Charts = null,
+        List<CrossTabSpec>? CrossTabs = null);
     /// <summary>One value over the rows of <paramref name="View"/>, split by one field; see <see cref="ChartBuilder"/>.</summary>
     /// <param name="Per">The master view: a chart per master row. Null: one at the end of the report, over all rows.</param>
     public record ChartSpec(string Type, string? Title, string? Per, string View, string Value, string By, string? Period, string? Format);
+    /// <summary>One value with one or two fields down the side and one across the top; see <see cref="CrossTabBuilder"/>.</summary>
+    /// <param name="Per">As for <see cref="ChartSpec"/>.</param>
+    public record CrossTabSpec(string? Title, string? Per, string View, string Value, List<SplitSpec> Rows, SplitSpec Column, string? TotalLabel, string? Format);
+    /// <summary>A field that a value is split by; dates by period.</summary>
+    public record SplitSpec(string By, string? Period, string? Label);
     /// <summary>One value the user picks when the report opens, compared for equality with a column of the master view.</summary>
     public record ParameterSpec(string Column, string? Label);
     public record FieldSpec(string Expression, string? Label, string? Format);
@@ -52,10 +59,11 @@ JSON shape:
   ],
   "totals": [ {"label": string, "per": string|null, "expression": string, "format": string|null} ]   // "per": the VIEW whose rows each get their own total, see the rule below
   "charts": [ {"type": "bar"|"line"|"pie", "title": string, "per": string|null, "view": string, "value": string, "by": string, "period": "month"|"quarter"|"year"|null, "format": string|null} ],   // ONLY when the user asks for a chart, see the chart rule below. Usually []
+  "crossTabs": [ {"title": string, "per": string|null, "view": string, "value": string, "rows": [ {"by": string, "period": "month"|"quarter"|"year"|null, "label": string} ], "column": {"by": string, "period": "month"|"quarter"|"year"|null}, "totalLabel": string, "format": string|null} ],   // ONLY when the user asks for a cross tab (pivot, matrix): one or two fields down the side and another across the top, see the cross tab rule below. Usually []
   "omitted": [string]                // what the user ASKED FOR and will not find in the printed report, each quoted from the request in the user's own words. Usually []. Never drop a requested part silently, never list something the user did not ask for, no remarks on how you built it
 }
 
-What a spec cannot do (list such requests in omitted): sorting, grouping, subtotals per period, filtering the rows of a level or filtering on related views, charts with more than one value or series, chart types other than bar, line and pie, data that is not in the schema below.
+What a spec cannot do (list such requests in omitted): sorting, grouping, subtotals per period, filtering the rows of a level or filtering on related views, charts with more than one value or series, cross tabs with more than one value, more than two row fields or more than one column field, chart types other than bar, line and pie, data that is not in the schema below.
 
 Expression rules (DevExpress criteria language):
 - masterFields may use ONLY columns of the master view, e.g. [InvoiceNumber], or functions over them: FormatString('{0:d}', [InvoiceDate]).
@@ -64,7 +72,9 @@ Expression rules (DevExpress criteria language):
 - Computed columns may use + - * / and parentheses, e.g. [Quantity] * [UnitPrice] * (1 - [Discount] / 100).
 - totals use aggregates over the innermost level's rows: Sum(expr), Count(), Avg(expr); literals allowed, e.g. Sum(...) * 0.21.
 - "per" of a total answers "one total for each what?" in the user's words, as a view name: "at the bottom of each invoice: subtotal" and "invoice total" are "Invoices", also when the items sit under the invoice's orders (the total then covers ALL its orders); "order total" is "Orders". Never the innermost view. Null without levels.
-- A chart shows one value split by one field. "view" is the view whose rows are added up or counted: masterView or a view below it, also when the report has no table of it, e.g. "OrderItems" for revenue, "Orders" for a number of orders. "value" is one Sum(expr), Avg(expr) or Count() over those rows and "by" is one field, both written from a row of "view", e.g. "by": "[OrderItemsOrders].[OrderDate]" with "period": "month". "period" is for dates only and required there. "per" is masterView for a chart per masterView row, null for one chart at the end of the report over everything; when the user does not say which, masterView if pagePerMasterRow, else null.
+- A chart shows one value split by one field. "view" is the view whose rows are added up or counted: masterView or a view below it, also when the report has no table of it, e.g. "OrderItems" for revenue, "Orders" for a number of orders. "value" is one Sum(expr), Avg(expr) or Count() over those rows and "by" is one field (a person: the first and last name joined with + into one), both written from a row of "view", e.g. "by": "[OrderItemsOrders].[OrderDate]" with "period": "month". "period" is for dates only and required there. "per" is masterView for a chart per masterView row, null for one chart at the end of the report over everything; when the user does not say which, masterView if pagePerMasterRow, else null.
+- A cross tab shows one value split by one or two fields down the side ("rows", the outer one first) and one field across the top ("column"), and adds its own totals. "per", "view", "value", "by" and "period" work as for a chart. "totalLabel" is the word for its totals, e.g. "Total".
+- A report that is only a chart or a cross tab has "masterFields": [], "levels": [], "totals": [] and "pagePerMasterRow": false. Its masterView is the "view" of that chart or cross tab, or the view above it that has the column of the filter.
 - A plain list (one row per record, no details) has "levels": [] and "pagePerMasterRow": false: masterFields are the columns of one table, with "label" as the column header, and totals cover the whole list.
 - Use ONLY columns and relation names that exist in the schema below. Never invent fields.
 - Never show raw ID/uuid columns. Do not repeat the same information in masterFields and headerFields.
@@ -136,6 +146,7 @@ Expression rules (DevExpress criteria language):
             {
                 // The web designer adds these on every save; what someone puts in them still counts.
                 if (control is TopMarginBand or BottomMarginBand) continue;
+                if (control is XRCrossTabCell) continue; // with its cross tab, below
                 var b = control.BoundsF;
                 // Follows from the content and is not saved: a tall one is back at 100 after loading (RPT-026).
                 if (control is DetailReportBand) b.Height = 100;
@@ -146,6 +157,16 @@ Expression rules (DevExpress criteria language):
                     sb.Append(band.DataMember).Append(':').Append(band.FilterString).Append(':');
                 foreach (ExpressionBinding binding in control.ExpressionBindings)
                     sb.Append(binding.PropertyName).Append('=').Append(binding.Expression).Append(';');
+                if (control is XRCrossTab crossTab)
+                {
+                    sb.Append(crossTab.DataMember).Append(';').Append(crossTab.FilterString).Append(';');
+                    foreach (var field in crossTab.RowFields.Cast<CrossTabGroupFieldBase>().Concat(crossTab.ColumnFields))
+                        sb.Append(field.GetType().Name).Append(field.FieldName).Append(field.GroupInterval).Append(field.SortOrder).Append(';');
+                    foreach (var field in crossTab.DataFields) sb.Append(field.FieldName).Append(field.SummaryType).Append(field.SummaryDisplayType).Append(';');
+                    // By position: the web designer saves the cells in another order.
+                    foreach (var cell in crossTab.Cells.Cast<XRCrossTabCell>().OrderBy(c => c.RowIndex).ThenBy(c => c.ColumnIndex))
+                        sb.Append(FormattableString.Invariant($"{cell.RowIndex},{cell.ColumnIndex},{cell.WidthF},{cell.HeightF}:{cell.Text}:{cell.TextFormatString};"));
+                }
                 if (control is XRChart chart)
                 {
                     sb.Append(chart.DataMember).Append(';');
@@ -196,6 +217,8 @@ Expression rules (DevExpress criteria language):
             if (masterFields.Any(f => string.IsNullOrWhiteSpace(f?.Expression)) ||
                 totals.Any(t => string.IsNullOrWhiteSpace(t?.Expression)) ||
                 (spec.Charts ?? []).Any(c => string.IsNullOrWhiteSpace(c?.View) || string.IsNullOrWhiteSpace(c.Value) || string.IsNullOrWhiteSpace(c.By)) ||
+                (spec.CrossTabs ?? []).Any(c => string.IsNullOrWhiteSpace(c?.View) || string.IsNullOrWhiteSpace(c.Value) || string.IsNullOrWhiteSpace(c.Column?.By) ||
+                    c.Rows is not { Count: > 0 } || c.Rows.Any(r => string.IsNullOrWhiteSpace(r?.By))) ||
                 levels.Any(l => string.IsNullOrWhiteSpace(l?.Relation) ||
                     (l.HeaderFields ?? []).Any(f => string.IsNullOrWhiteSpace(f?.Expression)) ||
                     (l.Columns ?? []).Any(c => string.IsNullOrWhiteSpace(c?.Expression))))
@@ -219,7 +242,26 @@ Expression rules (DevExpress criteria language):
         public static XtraReport BuildReport(ReportSpec spec, SchemaInfo schema,
             string connectionName, DataConnectionParametersBase connectionParams)
         {
-            const float PageWidth = 650f;
+            const float Portrait = 650, Landscape = 1000;
+            var landscape = false;
+            if (spec.CrossTabs?.Count > 0)
+            {
+                // Over all values the user can pick: nobody has picked one yet.
+                using var trial = Build(spec with { Parameter = null }, schema, connectionName, connectionParams, Portrait);
+                landscape = CrossTabBuilder.IsTooWide(trial, spec, Portrait);
+            }
+            var report = Build(spec, schema, connectionName, connectionParams, landscape ? Landscape : Portrait);
+            if (landscape)
+            {
+                report.Landscape = true;
+                report.Margins = new DevExpress.Drawing.DXMargins(50, 50, report.Margins.Top, report.Margins.Bottom);
+            }
+            return report;
+        }
+
+        private static XtraReport Build(ReportSpec spec, SchemaInfo schema,
+            string connectionName, DataConnectionParametersBase connectionParams, float PageWidth)
+        {
             // Models also put the table on a middle level and leave the innermost one without columns,
             // which printed no rows at all. The empty levels go; ResolveLevels adds what is needed.
             var tableLevel = spec.Levels.FindLastIndex(l => l.Columns.Count > 0);
@@ -250,7 +292,10 @@ Expression rules (DevExpress criteria language):
             // Without levels and page breaks the report is a list: one table row per master row (RPT-017).
             // ponytail: more than about 8 columns gets cramped, like the table of a level.
             DetailBand rootDetail;
-            var chartPerRow = spec.Charts?.Any(c => !string.IsNullOrWhiteSpace(c.Per)) == true; // a chart between the rows breaks a table
+            // A chart or cross tab between the rows breaks a table.
+            var chartPerRow = (spec.Charts ?? []).Select(c => c.Per).Concat((spec.CrossTabs ?? []).Select(c => c.Per)).Any(per => !string.IsNullOrWhiteSpace(per));
+            // A report of only a chart or cross tab at the end would get a blank page per row.
+            if (spec.Levels.Count == 0 && rootFields.Count == 0 && !chartPerRow) spec = spec with { PagePerMasterRow = false };
             if (spec.Levels.Count == 0 && !spec.PagePerMasterRow && !chartPerRow && rootFields.Count > 0)
             {
                 var listColumns = rootFields.Select(AsColumn).ToList();
@@ -349,7 +394,9 @@ Expression rules (DevExpress criteria language):
                 rootDetail.PageBreak = PageBreak.BeforeBandExceptFirstEntry;
 
             if (!readsParentRow) SchemaSqlDataSourceFactory.KeepOnly(dataSource, views);
-            ChartBuilder.Add(report, schema, spec, levels.Select(l => l.Entity).ToList(), PageWidth);
+            var levelEntities = levels.Select(l => l.Entity).ToList();
+            ChartBuilder.Add(report, schema, spec, levelEntities, PageWidth);
+            CrossTabBuilder.Add(report, schema, spec, levelEntities, PageWidth);
             SchemaSqlDataSourceFactory.SelectMasterRows(report, schema, spec.Filter, spec.Parameter);
             return report;
 

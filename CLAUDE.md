@@ -61,15 +61,22 @@ There is no formal test suite.
   deep band drops every intermediate row but the first, RPT-018, `poc/nesting-check.cs`; totals as
   top-level `Sum()` with `TextFormatString`, over nested levels as `Sum([OrdersOrderItems].Sum(x))`;
   a table column behind a one-to-many relation prints only the first related row, so the table gets
-  that level instead, RPT-023; charts by `ChartBuilder`, RPT-027) and `RepairChains()` (BFS over the relation graph
+  that level instead, RPT-023; charts by `ChartBuilder`, RPT-027; cross tabs by `CrossTabBuilder`, RPT-028) and `RepairChains()` (BFS over the relation graph
   repairs under-/over-qualified and wrong-direction field chains). `poc/generate-poc.cs` is the
   headless harness driving this exact code.
-- **`ChartBuilder`** (Module) — charts of the spec: one joined query per chart (`Chart1`, columns
-  Owner/Argument/Value) instead of the report's relations, refusing what would draw a wrong chart.
+- **`ViewQuery`** (Module) — what charts and cross tabs share: one joined query each (`Chart1`, `CrossTab1`)
+  instead of the report's relations, refusing what would show wrong numbers, and the bands they go in.
+  Run both checks below after any change here.
+- **`ChartBuilder`** (Module) — charts of the spec, over a `ViewQuery` (columns Owner/Argument/Value).
   A chart per master row sits in its own `DetailReportBand` and needs its OWN DataMember, without it
   it stays empty; set chart properties between `BeginInit` and `EndInit`; a pie needs
   `UseAxisMeasureUnit = false` or it draws a slice per day. `poc/chart-check.cs` checks every point
   against the database: run it after any change here.
+- **`CrossTabBuilder`** (Module) — cross tabs of the spec (`XRCrossTab`), over a `ViewQuery` (columns
+  Owner/Row1/Row2/Column/Value). `GenerateLayout()` does nothing between `BeginInit` and `EndInit`. Set the
+  control's size to the sum of its cells, or loading a saved layout stretches them. `BuildReport` first
+  builds a portrait trial and counts the columns in the database; too wide makes the report landscape.
+  `poc/crosstab-check.cs` reads every cell off the printed pages and compares it with the database.
 - **`AIReportDesignerForm`** — Report Designer shell: Database ribbon (Load/Save to
   PostgreSQL, Generate from Prompt + Modify via AI — shared RunSpecPipelineAsync, model
   dropdown, up to 3 rolls keep-best; the spec JSON rides in XtraReport.Extensions),
@@ -97,6 +104,7 @@ There is no formal test suite.
   claude-opus-5-5, or on gpt-5.4-mini without an Anthropic key, whatever the default model is.
   Our own pipeline uses no tools.
 - The web designer adds empty margin bands on every save; `LayoutFingerprint` skips them.
+  It also saves the cells of a cross tab in another order; the fingerprint reads them by position.
 - Repair-style requests (`PromptToReportRequest` with an existing report) regenerate broadly AND
   mutate the passed instance — use fresh-roll + keep-best instead.
 - Full recipes and gotchas: `DOCS/DONE.md` (RPT-001…RPT-004 entries).

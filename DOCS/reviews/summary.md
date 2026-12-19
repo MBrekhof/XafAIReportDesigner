@@ -12,3 +12,4 @@
 | RPT-025 | 1 implementation | 0/1/0 | 1 / 0 | 3.9 min, 335,268 | not run | The documents contradicted each other on whether gpt-6 models accept tool calls |
 | RPT-026 | 1 implementation | 0/4/2 | 3 / 2 (1 accepted) | 10.5 min, 3,957,154 | not run | Three sentences in the documents that did not match the code or the new default |
 | RPT-027 | 1 implementation | 0/2/2 | 3 / 1 | 13.6 min, 1,428,540 | not run | A chart of "item amount + order freight" would have counted the freight once per item |
+| RPT-028 | 1 implementation | 0/2/4 | 4 / 1 (1 accepted) | 6.9 min, 837,944 | not run | Two people without a first name would have shared one "(none)" row |

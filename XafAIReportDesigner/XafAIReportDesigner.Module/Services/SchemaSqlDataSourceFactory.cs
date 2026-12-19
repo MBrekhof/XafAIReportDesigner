@@ -91,7 +91,7 @@ namespace XafAIReportDesigner.Module.Services
                 condition = FieldPathRewriter.Rewrite(condition, view, relations,
                     p => p.Path.StartsWith(view + ".") ? p.Path : view + "." + p.Path);
             }
-            // A chart reads its own rows, joined to the same master table: the same condition selects them (RPT-027).
+            // A chart or cross tab reads its own rows, joined to the same master table: the same condition selects them (RPT-027).
             var queries = ((SqlDataSource)report.DataSource).Queries.OfType<SelectQuery>()
                 .Where(q => q == query || schema.Entities.All(e => e.TableName != q.Name)).ToList();
             if (parameter == null) { foreach (var q in queries) q.FilterString = condition.ToString(); return; }
@@ -167,11 +167,11 @@ namespace XafAIReportDesigner.Module.Services
             var columns = BuildColumnMap(schema);
             var collections = BuildCollectionRelations(schema);
             var foreignKeys = ForeignKeys(schema).Select(f => (f.OwnerTable, f.FkColumn)).ToHashSet();
-            // The queries behind charts are not in the schema (RPT-027).
+            // The queries behind charts and cross tabs are not in the schema (RPT-027, RPT-028).
             foreach (var chart in (report.DataSource as SqlDataSource)?.Relations.Where(r => !columns.ContainsKey(r.DetailQueryName)).ToList() ?? [])
             {
                 relations[(chart.MasterQueryName, chart.Name)] = chart.DetailQueryName;
-                columns[chart.DetailQueryName] = ["Owner", "Argument", "Value"];
+                columns[chart.DetailQueryName] = ["Owner", "Argument", "Row1", "Row2", "Column", "Value"];
             }
 
             ValidateBands(report.Bands, ResolveContext(report.DataMember, relations, columns, issues, "report"));
