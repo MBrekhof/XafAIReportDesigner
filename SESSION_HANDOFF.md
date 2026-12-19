@@ -2,7 +2,7 @@
 
 ## State
 
-RPT-025, RPT-026, RPT-027 (charts) and RPT-028 (cross tabs) are on `master`. RPT-029 (several lists per record) is on branch `rpt-029-several-lists`, reviewed by Mistral Vibe (`DOCS/reviews/2026-12-19-rpt-029/`) and not yet tested by Martin.
+RPT-025, RPT-026, RPT-027 (charts), RPT-028 (cross tabs) and RPT-029 (several lists per record) are on `master`. Martin tested RPT-029; Mistral Vibe reviewed it (`DOCS/reviews/2026-12-19-rpt-029/`).
 
 - **Several lists:** under each main record, below each other, each with a title, its own levels and its own totals. Code: `AddList` in `ReportSpecTranslator`. A report with one list is built exactly as before.
 - **Cross tabs:** one sum, count or average, with one or two fields down the side and one across the top, with totals. Per main record, once at the end, or as the whole report. Code: `CrossTabBuilder` (Module).
@@ -13,11 +13,11 @@ RPT-025, RPT-026, RPT-027 (charts) and RPT-028 (cross tabs) are on `master`. RPT
 
 ## Next
 
-After Martin has tested RPT-029: the `DOCS/DONE.md` entry, then merge the branch into `master`. No other open work from this session. Nothing was changed in WLNCentral; that goes through its own board.
+No open work from this session. Nothing was changed in WLNCentral; that goes through its own board.
 
 ## Not tested
 
-- Claude tested several lists only in the web app, and the request itself only through `poc/prompt-check.cs`.
+- Claude tested several lists only in the web app. Martin tested too; which app is not recorded.
 - Claude tested cross tabs only in the web app. Martin tested too; which app is not recorded.
 - "Fix Issues with AI" on Claude gave a suggestion, not a change to apply. gpt-5.4-mini did the same on that error.
 
