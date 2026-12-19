@@ -3,17 +3,17 @@
 AI-powered report designer on DevExpress XtraReports 26.2, in two hosts — a **WinForms
 desktop designer** and a **Blazor web designer** — sharing one engine. Reports are generated
 and modified from natural-language prompts against a Northwind-style PostgreSQL data model
-through an **own provider-agnostic AI pipeline** (any model via LLMTornado; ~4s per
-generation, ~2s per modification) that handles master-detail correctly. DevExpress's own report
+through an **own AI pipeline** (Claude by default, OpenAI models too, via LLMTornado; 3 to 10 seconds
+per report) that handles master-detail correctly. DevExpress's own report
 generation was measured again on 26.2: slower, far more tokens, and a correct invoice report
-only with Claude Opus 5.5 (`DOCS/RPT-020-benchmark.md`). One DevExpress AI feature is in use:
+only with Claude Opus 5.5 and a workaround (`DOCS/RPT-020-benchmark.md`). One DevExpress AI feature is in use:
 *Fix Issues with AI*.
 
 ## Projects
 
 | Project | What it is |
 | --- | --- |
-| `XafAIReportDesigner.Module` | Shared engine: entity discovery, schema text, `SqlDataSource` factory + binding validation, `ReportSpecTranslator`, `SpecPipeline` (the LLM roll loop) |
+| `XafAIReportDesigner.Module` | Shared engine: entity discovery, schema text, `SqlDataSource` factory + binding validation, `ReportSpecTranslator`, the builders for charts and cross tabs, `SpecPipeline` (the LLM roll loop), `AIModels` |
 | `XafAIReportDesigner.ReportDesigner` | WinForms designer (`XRDesignRibbonForm`) — Generate/Modify in the Database ribbon |
 | `XafAIReportDesigner.Web` | Blazor Server host — `DxReportDesigner` in the browser, Generate/Modify on the home page |
 
@@ -21,8 +21,9 @@ only with Claude Opus 5.5 (`DOCS/RPT-020-benchmark.md`). One DevExpress AI featu
 
 - **Own AI pipeline** (Database → AI → *Generate from Prompt*, with a model dropdown) — the LLM
   fills a small report-spec JSON; the deterministic `ReportSpecTranslator` builds the XtraReport.
-  Provider-agnostic via LLMTornado — proven on gpt-5.4-mini (a model the DX CTP workflow cannot
-  use) at ~4s per generation vs 1–5 min for the DevExpress pipeline. Includes:
+  With the default model, claude-opus-5-5, a report takes about 4 to 8 seconds; DevExpress's pipeline
+  needs minutes. `SpecPipeline` takes any `IChatClient`; the apps offer Anthropic and OpenAI models
+  (`AIModels`). Includes:
   - `ReflectionSchemaDiscoveryService` — discovers `[AIVisible]`/`[AIDescription]` entities and
     emits the schema text (tables, columns, enums, FK graph) for the spec prompt;
   - `SchemaSqlDataSourceFactory` — builds the matching `SqlDataSource` (query per table +
@@ -37,14 +38,18 @@ only with Claude Opus 5.5 (`DOCS/RPT-020-benchmark.md`). One DevExpress AI featu
     discards an earlier good one; remaining issues are shown as a warning.
   - `poc/translator-check.cs` — offline self-check of the translator and validator (no LLM, no
     database): `dotnet run poc/translator-check.cs` from the repo root. `poc/store-check.cs`
-    checks the report store against the dev database. `poc/chart-check.cs` compares every bar, point and slice with the dev database, and
-    `poc/crosstab-check.cs` every cell and total of a cross tab; `poc/nesting-check.cs` does it for the rows and
-    totals of lists and levels. `poc/prompt-check.cs` runs prompts with a
-    real model; use it after a change of the system prompt.
+    checks the report store against the dev database. Three more compare what is printed with that
+    database: `poc/nesting-check.cs` the rows and totals of lists and levels, `poc/chart-check.cs`
+    every bar, point and slice, and `poc/crosstab-check.cs` every cell and total of a cross tab.
+    `poc/prompt-check.cs` runs prompts with a real model (it costs API credit); use it after a change
+    of the system prompt.
+- **What a report can hold:** fields of the main record, nested levels with a table and totals, a plain
+  list, several lists below each other under each record, charts (bar, line, pie), cross tabs, one
+  filter and one value to pick when the report opens. The limits of each are under *Known limitations*.
 - **Modify via AI** (same ribbon group) — spec-level modification for own-pipeline reports: the
   spec JSON travels inside the layout (`XtraReport.Extensions`), the LLM edits the spec, the
   translator rebuilds. Structural edits ("move quantity to the first column") are array edits —
-  reliable by construction, ~2-3s. Replaces the DX CTP Modify chat for these reports.
+  reliable by construction. Replaces the DX CTP Modify chat for these reports.
   A layout fingerprint stored with the spec detects hand edits made in the designer since
   generation: WinForms asks before rebuilding, the web host saves the result beside the edited
   report as `<name> (AI)` instead of overwriting it.
@@ -84,8 +89,11 @@ only with Claude Opus 5.5 (`DOCS/RPT-020-benchmark.md`). One DevExpress AI featu
    ```bash
    docker run -d --name xaf-postgres -p 5432:5432 -e POSTGRES_USER=xaf -e POSTGRES_PASSWORD=xaf123 postgres:17
    docker exec xaf-postgres psql -U xaf -d postgres -c "CREATE DATABASE xafaireportdesigner OWNER xaf;"
-   # then pipe seed-postgres.sql into psql -d xafaireportdesigner
+   docker cp seed-postgres.sql xaf-postgres:tmp/seed.sql
+   docker exec xaf-postgres psql -U xaf -d xafaireportdesigner -f tmp/seed.sql
    ```
+   Copy the file like this; piping it through PowerShell breaks the accented names. The seed drops and
+   recreates every table, `ReportDataV2` with your saved reports included.
 2. Create `XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/appsettings.Development.json`:
    ```json
    {
@@ -121,17 +129,17 @@ only with Claude Opus 5.5 (`DOCS/RPT-020-benchmark.md`). One DevExpress AI featu
 ## Known limitations
 
 - The own pipeline's spec covers title/master fields/nested levels/columns/totals — the common
-  report shapes, plus several lists per record, simple charts and cross tabs. Exotic layouts (side-by-side subreports) are not in the
-  spec yet; extend `ReportSpec` + `ReportSpecTranslator` as needs appear. The model lists what it
+  report shapes, plus several lists per record, simple charts and cross tabs. Exotic layouts
+  (side-by-side subreports) are not in the spec yet; extend `ReportSpec` + `ReportSpecTranslator` as needs appear. The model lists what it
   had to leave out, and both hosts show that after generating. Only the innermost
   level renders as a table; intermediate levels print their fields once per row. A total says
   which rows it is for (`per`: each invoice, or each order). Only a plain list has totals over the whole report.
 - Several separate lists can stand below each other under each main record (an employee's orders, then
   the territories), each with a title, its own levels and its own totals. A list without rows for a
   record prints nothing there, its title included; only a list that goes through two levels (the items of
-  an employee's orders) keeps its title and column headers when there are orders without items. A list has one row per row of its table, so "the suppliers
-  of these products" names a supplier once per product. Separate lists under the rows of a list, or side by
-  side, are listed as left out.
+  an employee's orders) keeps its title and column headers when there are orders without items.
+  Duplicates stay: "the suppliers of these products" names a supplier once per product. Separate lists
+  under the rows of a list, or side by side, are listed as left out.
 - A chart is a bar, line or pie of one value (sum, count or average), split by month, quarter, year
   or one field. It prints once per main record or once at the end of the report. Several series in one
   chart and other chart types are listed as left out. With more than 15 categories the rest becomes
@@ -165,5 +173,5 @@ only with Claude Opus 5.5 (`DOCS/RPT-020-benchmark.md`). One DevExpress AI featu
 - .NET 10.0 (`net10.0` / `net10.0-windows`; Web host: Blazor Interactive Server)
 - DevExpress XtraReports 26.2.3 (+ `DevExpress.Blazor` and `DevExpress.Blazor.Reporting.JSBasedControls` on the web)
 - EF Core 10.0.16 (entity model) + PostgreSQL (Npgsql 10; report storage is raw Npgsql)
-- LLMTornado + Microsoft.Extensions.AI — the pipeline talks to any provider through
-  `IChatClient`
+- LLMTornado + Microsoft.Extensions.AI — the pipeline talks to the model through `IChatClient`;
+  `AIModels` sets up Anthropic and OpenAI
