@@ -47,7 +47,8 @@ namespace XafAIReportDesigner.Module.Services
                     }
 
                     setStatus?.Invoke($"Attempt {attempt}: translating spec…");
-                    report = ReportSpecTranslator.BuildReport(spec, schema, connectionName, connectionParameters);
+                    // Off the UI thread: a cross tab counts its columns in the database.
+                    report = await Task.Run(() => ReportSpecTranslator.BuildReport(spec, schema, connectionName, connectionParameters));
                     var issues = SchemaSqlDataSourceFactory.ValidateBindings(report, schema);
                     feedback = "\n\nYour previous spec for this request had these problems, avoid them:\n- " + string.Join("\n- ", issues);
                     if (bestIssues == null || issues.Count < bestIssues.Count)

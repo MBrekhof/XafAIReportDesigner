@@ -57,6 +57,8 @@ Check("list: freight per month", list, freight, $"""SELECT {Period("month")}, su
 Check("invoices: revenue per product", new ReportSpec("Invoices", "Invoices", true, [new FieldSpec("[InvoiceNumber]", null, null)], [], []),
     new("bar", "Per product", "Invoices", "OrderItems", Amount, "[OrderItemsProducts].[Name]", null, null),
     $"""SELECT p."Name", {SqlAmount} FROM "OrderItems" i JOIN "Orders" o ON i."OrderId" = o."ID" JOIN "Products" p ON i."ProductId" = p."ID" WHERE o."InvoiceId" IS NOT NULL GROUP BY o."InvoiceId", 1""", top: 15);
+Check("orders per employee", customers, new("bar", "Employees", null, "Orders", "Count()", "[OrdersEmployees].[FirstName] + ' ' + [OrdersEmployees].[LastName]", null, null),
+    """SELECT coalesce(e."FirstName" || ' ' || e."LastName", '(none)'), count(*)::numeric FROM "Orders" o LEFT JOIN "Employees" e ON o."EmployeeId" = e."ID" WHERE o."CustomerId" IS NOT NULL GROUP BY 1""", top: 15);
 // Rows without the date are in no period and a missing related row shows as (none).
 Check("orders shipped per month", customers, new("bar", "Shipped", null, "Orders", "Count()", "[ShippedDate]", "month", null),
     """SELECT to_char(date_trunc('month', "ShippedDate"), 'YYYY-MM-DD'), count(*)::numeric FROM "Orders" WHERE "CustomerId" IS NOT NULL AND "ShippedDate" IS NOT NULL GROUP BY 1""");
