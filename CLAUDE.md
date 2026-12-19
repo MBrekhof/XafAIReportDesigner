@@ -61,9 +61,15 @@ There is no formal test suite.
   deep band drops every intermediate row but the first, RPT-018, `poc/nesting-check.cs`; totals as
   top-level `Sum()` with `TextFormatString`, over nested levels as `Sum([OrdersOrderItems].Sum(x))`;
   a table column behind a one-to-many relation prints only the first related row, so the table gets
-  that level instead, RPT-023) and `RepairChains()` (BFS over the relation graph
+  that level instead, RPT-023; charts by `ChartBuilder`, RPT-027) and `RepairChains()` (BFS over the relation graph
   repairs under-/over-qualified and wrong-direction field chains). `poc/generate-poc.cs` is the
   headless harness driving this exact code.
+- **`ChartBuilder`** (Module) — charts of the spec: one joined query per chart (`Chart1`, columns
+  Owner/Argument/Value) instead of the report's relations, refusing what would draw a wrong chart.
+  A chart per master row sits in its own `DetailReportBand` and needs its OWN DataMember, without it
+  it stays empty; set chart properties between `BeginInit` and `EndInit`; a pie needs
+  `UseAxisMeasureUnit = false` or it draws a slice per day. `poc/chart-check.cs` checks every point
+  against the database: run it after any change here.
 - **`AIReportDesignerForm`** — Report Designer shell: Database ribbon (Load/Save to
   PostgreSQL, Generate from Prompt + Modify via AI — shared RunSpecPipelineAsync, model
   dropdown, up to 3 rolls keep-best; the spec JSON rides in XtraReport.Extensions),

@@ -12,7 +12,10 @@ namespace XafAIReportDesigner.Module.Services
 {
     public record ReportSpec(string Title, string MasterView, bool PagePerMasterRow,
         List<FieldSpec> MasterFields, List<LevelSpec> Levels, List<TotalSpec> Totals,
-        string? Filter = null, ParameterSpec? Parameter = null, List<string>? Omitted = null);
+        string? Filter = null, ParameterSpec? Parameter = null, List<string>? Omitted = null, List<ChartSpec>? Charts = null);
+    /// <summary>One value over the rows of <paramref name="View"/>, split by one field; see <see cref="ChartBuilder"/>.</summary>
+    /// <param name="Per">The master view: a chart per master row. Null: one at the end of the report, over all rows.</param>
+    public record ChartSpec(string Type, string? Title, string? Per, string View, string Value, string By, string? Period, string? Format);
     /// <summary>One value the user picks when the report opens, compared for equality with a column of the master view.</summary>
     public record ParameterSpec(string Column, string? Label);
     public record FieldSpec(string Expression, string? Label, string? Format);
@@ -48,10 +51,11 @@ JSON shape:
     }
   ],
   "totals": [ {"label": string, "per": string|null, "expression": string, "format": string|null} ]   // "per": the VIEW whose rows each get their own total, see the rule below
+  "charts": [ {"type": "bar"|"line"|"pie", "title": string, "per": string|null, "view": string, "value": string, "by": string, "period": "month"|"quarter"|"year"|null, "format": string|null} ],   // ONLY when the user asks for a chart, see the chart rule below. Usually []
   "omitted": [string]                // what the user ASKED FOR and will not find in the printed report, each quoted from the request in the user's own words. Usually []. Never drop a requested part silently, never list something the user did not ask for, no remarks on how you built it
 }
 
-What a spec cannot do (list such requests in omitted): sorting, grouping, subtotals per period, filtering the rows of a level or filtering on related views, charts, data that is not in the schema below.
+What a spec cannot do (list such requests in omitted): sorting, grouping, subtotals per period, filtering the rows of a level or filtering on related views, charts with more than one value or series, chart types other than bar, line and pie, data that is not in the schema below.
 
 Expression rules (DevExpress criteria language):
 - masterFields may use ONLY columns of the master view, e.g. [InvoiceNumber], or functions over them: FormatString('{0:d}', [InvoiceDate]).
@@ -60,6 +64,7 @@ Expression rules (DevExpress criteria language):
 - Computed columns may use + - * / and parentheses, e.g. [Quantity] * [UnitPrice] * (1 - [Discount] / 100).
 - totals use aggregates over the innermost level's rows: Sum(expr), Count(), Avg(expr); literals allowed, e.g. Sum(...) * 0.21.
 - "per" of a total answers "one total for each what?" in the user's words, as a view name: "at the bottom of each invoice: subtotal" and "invoice total" are "Invoices", also when the items sit under the invoice's orders (the total then covers ALL its orders); "order total" is "Orders". Never the innermost view. Null without levels.
+- A chart shows one value split by one field. "view" is the view whose rows are added up or counted: masterView or a view below it, also when the report has no table of it, e.g. "OrderItems" for revenue, "Orders" for a number of orders. "value" is one Sum(expr), Avg(expr) or Count() over those rows and "by" is one field, both written from a row of "view", e.g. "by": "[OrderItemsOrders].[OrderDate]" with "period": "month". "period" is for dates only and required there. "per" is masterView for a chart per masterView row, null for one chart at the end of the report over everything; when the user does not say which, masterView if pagePerMasterRow, else null.
 - A plain list (one row per record, no details) has "levels": [] and "pagePerMasterRow": false: masterFields are the columns of one table, with "label" as the column header, and totals cover the whole list.
 - Use ONLY columns and relation names that exist in the schema below. Never invent fields.
 - Never show raw ID/uuid columns. Do not repeat the same information in masterFields and headerFields.
@@ -141,6 +146,15 @@ Expression rules (DevExpress criteria language):
                     sb.Append(band.DataMember).Append(':').Append(band.FilterString).Append(':');
                 foreach (ExpressionBinding binding in control.ExpressionBindings)
                     sb.Append(binding.PropertyName).Append('=').Append(binding.Expression).Append(';');
+                if (control is XRChart chart)
+                {
+                    sb.Append(chart.DataMember).Append(';');
+                    foreach (DevExpress.XtraCharts.ChartTitle title in chart.Titles) sb.Append(title.Text).Append(';');
+                    foreach (DevExpress.XtraCharts.Series series in chart.Series)
+                        sb.Append(series.View.GetType().Name).Append(series.ArgumentDataMember).Append(series.FilterString)
+                          .Append(series.DateTimeSummaryOptions.MeasureUnit).Append(series.DateTimeSummaryOptions.SummaryFunction)
+                          .Append(series.QualitativeSummaryOptions.SummaryFunction).Append(';');
+                }
                 sb.Append('|');
             }
             return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
@@ -181,6 +195,7 @@ Expression rules (DevExpress criteria language):
             var totals = spec.Totals ?? [];
             if (masterFields.Any(f => string.IsNullOrWhiteSpace(f?.Expression)) ||
                 totals.Any(t => string.IsNullOrWhiteSpace(t?.Expression)) ||
+                (spec.Charts ?? []).Any(c => string.IsNullOrWhiteSpace(c?.View) || string.IsNullOrWhiteSpace(c.Value) || string.IsNullOrWhiteSpace(c.By)) ||
                 levels.Any(l => string.IsNullOrWhiteSpace(l?.Relation) ||
                     (l.HeaderFields ?? []).Any(f => string.IsNullOrWhiteSpace(f?.Expression)) ||
                     (l.Columns ?? []).Any(c => string.IsNullOrWhiteSpace(c?.Expression))))
@@ -235,7 +250,8 @@ Expression rules (DevExpress criteria language):
             // Without levels and page breaks the report is a list: one table row per master row (RPT-017).
             // ponytail: more than about 8 columns gets cramped, like the table of a level.
             DetailBand rootDetail;
-            if (spec.Levels.Count == 0 && !spec.PagePerMasterRow && rootFields.Count > 0)
+            var chartPerRow = spec.Charts?.Any(c => !string.IsNullOrWhiteSpace(c.Per)) == true; // a chart between the rows breaks a table
+            if (spec.Levels.Count == 0 && !spec.PagePerMasterRow && !chartPerRow && rootFields.Count > 0)
             {
                 var listColumns = rootFields.Select(AsColumn).ToList();
                 var listHeader = new GroupHeaderBand { HeightF = 26, Name = "hdr_" + spec.MasterView, RepeatEveryPage = true };
@@ -333,6 +349,7 @@ Expression rules (DevExpress criteria language):
                 rootDetail.PageBreak = PageBreak.BeforeBandExceptFirstEntry;
 
             if (!readsParentRow) SchemaSqlDataSourceFactory.KeepOnly(dataSource, views);
+            ChartBuilder.Add(report, schema, spec, levels.Select(l => l.Entity).ToList(), PageWidth);
             SchemaSqlDataSourceFactory.SelectMasterRows(report, schema, spec.Filter, spec.Parameter);
             return report;
 
@@ -441,7 +458,7 @@ Expression rules (DevExpress criteria language):
         }
 
         /// <summary>The relation that leads from a detail entity back to its single master row.</summary>
-        private static string? LookupTo(string master, string detail, Dictionary<(string, string), string> relations) =>
+        internal static string? LookupTo(string master, string detail, Dictionary<(string, string), string> relations) =>
             relations.Keys.FirstOrDefault(k => k.Item1 == detail && relations[k] == master).Item2;
 
         /// <summary>
@@ -594,7 +611,7 @@ Expression rules (DevExpress criteria language):
         /// is ambiguous by construction (DX reads the first related row there anyway); the
         /// repair picks the shortest resolvable reading and does not try to tell them apart.
         /// </summary>
-        private static string RepairChains(string expression, string contextEntity,
+        internal static string RepairChains(string expression, string contextEntity,
             Dictionary<(string, string), string> relations, Dictionary<string, HashSet<string>> columns)
         {
             // The rows of [Relation].Sum(...) are not guessed: a wrong one is reported by validation.

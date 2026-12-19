@@ -1,0 +1,731 @@
+diff --git a/CLAUDE.md b/CLAUDE.md
+index 8c94d88..b6a3bd6 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -61,9 +61,15 @@ There is no formal test suite.
+   deep band drops every intermediate row but the first, RPT-018, `poc/nesting-check.cs`; totals as
+   top-level `Sum()` with `TextFormatString`, over nested levels as `Sum([OrdersOrderItems].Sum(x))`;
+   a table column behind a one-to-many relation prints only the first related row, so the table gets
+-  that level instead, RPT-023) and `RepairChains()` (BFS over the relation graph
++  that level instead, RPT-023; charts by `ChartBuilder`, RPT-027) and `RepairChains()` (BFS over the relation graph
+   repairs under-/over-qualified and wrong-direction field chains). `poc/generate-poc.cs` is the
+   headless harness driving this exact code.
++- **`ChartBuilder`** (Module) — charts of the spec: one joined query per chart (`Chart1`, columns
++  Owner/Argument/Value) instead of the report's relations, refusing what would draw a wrong chart.
++  A chart per master row sits in its own `DetailReportBand` and needs its OWN DataMember, without it
++  it stays empty; set chart properties between `BeginInit` and `EndInit`; a pie needs
++  `UseAxisMeasureUnit = false` or it draws a slice per day. `poc/chart-check.cs` checks every point
++  against the database: run it after any change here.
+ - **`AIReportDesignerForm`** — Report Designer shell: Database ribbon (Load/Save to
+   PostgreSQL, Generate from Prompt + Modify via AI — shared RunSpecPipelineAsync, model
+   dropdown, up to 3 rolls keep-best; the spec JSON rides in XtraReport.Extensions),
+diff --git a/DOCS/DONE.md b/DOCS/DONE.md
+index b649b9c..2e52372 100644
+--- a/DOCS/DONE.md
++++ b/DOCS/DONE.md
+@@ -1,5 +1,11 @@
+ # Done
+ 
++#### RPT-026: Anthropic as default provider, claude-opus-5-5 as default model (ID: 3633)
++
++Completed 2026-12-19 (commit a0afa97). Both hosts get models and clients from `AIModels`; a provider takes
++part when its key is set. Claude needs an output limit and the answer schema as an instruction. Reports with
++five or more fields per order no longer read as edited by hand. Martin tested the WinForms designer.
++
+ #### RPT-025: Newer models in the benchmark, gpt-6-luna as default (ID: 3632)
+ 
+ Completed 2026-12-19 (commit fb4ea57). Our pipeline was right in 80 of 80 runs with gpt-6.2-sol, gpt-6.1-terra,
+diff --git a/README.md b/README.md
+index 544039e..0b7e032 100644
+--- a/README.md
++++ b/README.md
+@@ -37,7 +37,7 @@ only with Claude Opus 5.5 (`DOCS/RPT-020-benchmark.md`). One DevExpress AI featu
+     discards an earlier good one; remaining issues are shown as a warning.
+   - `poc/translator-check.cs` — offline self-check of the translator and validator (no LLM, no
+     database): `dotnet run poc/translator-check.cs` from the repo root. `poc/store-check.cs`
+-    checks the report store against the dev database. `poc/prompt-check.cs` runs prompts with a
++    checks the report store against the dev database. `poc/chart-check.cs` compares every bar, point and slice with the dev database. `poc/prompt-check.cs` runs prompts with a
+     real model; use it after a change of the system prompt.
+ - **Modify via AI** (same ribbon group) — spec-level modification for own-pipeline reports: the
+   spec JSON travels inside the layout (`XtraReport.Extensions`), the LLM edits the spec, the
+@@ -119,11 +119,15 @@ only with Claude Opus 5.5 (`DOCS/RPT-020-benchmark.md`). One DevExpress AI featu
+ ## Known limitations
+ 
+ - The own pipeline's spec covers title/master fields/nested levels/columns/totals — the common
+-  report shapes. Exotic layouts (cross-tabs, charts, side-by-side subreports) are not in the
++  report shapes, plus simple charts. Exotic layouts (cross-tabs, side-by-side subreports) are not in the
+   spec yet; extend `ReportSpec` + `ReportSpecTranslator` as needs appear. The model lists what it
+   had to leave out, and both hosts show that after generating. Only the innermost
+   level renders as a table; intermediate levels print their fields once per row. A total says
+   which rows it is for (`per`: each invoice, or each order). Only a plain list has totals over the whole report.
++- A chart is a bar, line or pie of one value (sum, count or average), split by month, quarter, year
++  or one field. It prints once per main record or once at the end of the report. Several series in one
++  chart and other chart types are listed as left out. With more than 15 categories the rest becomes
++  one "Other" bar or slice. Averages and periods are all shown.
+ - Modify via AI rebuilds from the spec: designer edits are detected (see Features) but not
+   merged back into the spec. Font/colour-only edits are not detected.
+ - A report can have one filter and one value to choose when it opens ("orders of a country I
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ChartBuilder.cs b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ChartBuilder.cs
+new file mode 100644
+index 0000000..976c529
+--- /dev/null
++++ b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ChartBuilder.cs
+@@ -0,0 +1,299 @@
++#nullable enable
++using System.Drawing;
++using System.Text.RegularExpressions;
++using DevExpress.Data.Filtering;
++using DevExpress.Data.Filtering.Exceptions;
++using DevExpress.DataAccess.Sql;
++using DevExpress.Utils;
++using DevExpress.XtraCharts;
++using DevExpress.XtraReports.UI;
++
++namespace XafAIReportDesigner.Module.Services
++{
++    /// <summary>
++    /// Adds the charts of a <see cref="ReportSpec"/> to a report (RPT-027). Each chart gets its own query with
++    /// one row per row of its view, joined up to the master row: the value is often two levels below the
++    /// master (order line, order, customer), and bands or related fields lose rows there (RPT-018, RPT-023).
++    /// A chart that cannot be built right throws, so the pipeline rolls again with the reason.
++    /// </summary>
++    internal static class ChartBuilder
++    {
++        private const float ChartHeight = 280;
++        private const int MaxCategories = 15; // the rest becomes one "Other" bar or slice
++
++        /// <param name="levelEntities">The report's own levels, outermost first: a chart takes the same way up to the master row.</param>
++        public static void Add(XtraReport report, SchemaInfo schema, ReportSpec spec, List<string> levelEntities, float pageWidth)
++        {
++            var dataSource = (SqlDataSource)report.DataSource;
++            var number = 0;
++            foreach (var chart in spec.Charts ?? [])
++            {
++                var name = "Chart" + ++number;
++                var perMaster = !string.IsNullOrWhiteSpace(chart.Per);
++                if (perMaster && chart.Per != spec.MasterView)
++                    throw Refuse(chart, $"\"per\" is '{chart.Per}', it can only be '{spec.MasterView}' or null.");
++
++                var (query, addSeries) = Build(name, chart, schema, spec.MasterView, levelEntities);
++                dataSource.Queries.Add(query);
++                if (perMaster)
++                    dataSource.Relations.Add(new MasterDetailInfo(spec.MasterView, name, "ID", "Owner") { Name = spec.MasterView + name });
++                // Between BeginInit and EndInit the chart does not look its fields up in a data source that has read nothing yet.
++                var control = new XRChart();
++                control.BeginInit();
++                control.DataSource = dataSource;
++                control.DataMember = perMaster ? $"{spec.MasterView}.{spec.MasterView}{name}" : name;
++                (control.WidthF, control.HeightF, control.TopF) = (pageWidth, ChartHeight, 10);
++                addSeries(control);
++                control.EndInit();
++
++                if (perMaster)
++                {
++                    var band = new DetailReportBand { Name = "chart_" + number, DataSource = dataSource, DataMember = control.DataMember };
++                    band.ReportPrintOptions.PrintOnEmptyDataSource = false;
++                    var holder = new ReportHeaderBand { HeightF = ChartHeight + 20, KeepTogether = true };
++                    holder.Controls.Add(control);
++                    band.Bands.Add(holder);
++                    band.Bands.Add(new DetailBand { HeightF = 0 });
++                    report.Bands.Add(band);
++                }
++                else
++                {
++                    var footer = report.Bands.OfType<ReportFooterBand>().FirstOrDefault();
++                    if (footer == null)
++                    {
++                        // On its own page when every master row has one, or it reads as part of the last row.
++                        footer = new ReportFooterBand { HeightF = 0, PageBreak = spec.PagePerMasterRow ? PageBreak.BeforeBand : PageBreak.None };
++                        report.Bands.Add(footer);
++                    }
++                    control.TopF += footer.HeightF;
++                    footer.HeightF += ChartHeight + 20;
++                    footer.Controls.Add(control);
++                }
++            }
++        }
++
++        private static (SelectQuery Query, Action<XRChart> AddSeries) Build(string name, ChartSpec chart, SchemaInfo schema, string masterView, List<string> levelEntities)
++        {
++            var relations = SchemaSqlDataSourceFactory.BuildRelationMap(schema);
++            var columns = SchemaSqlDataSourceFactory.BuildColumnMap(schema);
++            var collections = SchemaSqlDataSourceFactory.BuildCollectionRelations(schema);
++            var view = columns.ContainsKey(chart.View) ? chart.View
++                // Models also write the relation that lists the view.
++                : relations.FirstOrDefault(r => r.Key.RelationName == chart.View).Value ?? throw Refuse(chart, $"'{chart.View}' is not a view.");
++            var type = chart.Type?.Trim().ToLowerInvariant() switch
++            {
++                "bar" => ViewType.Bar,
++                "line" => ViewType.Line,
++                "pie" => ViewType.Pie,
++                _ => throw Refuse(chart, $"the type '{chart.Type}' is not bar, line or pie."),
++            };
++
++            // The value: one aggregate over the view's rows.
++            if (Parse(chart.Value) is not AggregateOperand { IsTopLevel: true, AggregateType: Aggregate.Sum or Aggregate.Avg or Aggregate.Count } aggregate
++                || aggregate.Condition is not null)
++                throw Refuse(chart, $"the value '{chart.Value}' is not a single Sum(...), Avg(...) or Count().");
++            var function = aggregate.AggregateType;
++            if (type == ViewType.Pie && function == Aggregate.Avg)
++                throw Refuse(chart, "a pie shows the parts of a whole, which averages are not. Use a bar chart.");
++            var value = function == Aggregate.Count ? "1" : Resolve(aggregate.AggregatedExpression?.ToString() ?? ""); // Count(field) does not parse
++            // An order's freight, added up over its items, counts once per item; also in "item amount + freight".
++            foreach (var term in Terms(Parse(value)))
++            {
++                var paths = FieldPathRewriter.Paths(term.ToString(), view, relations).Select(p => p.Path).ToList();
++                if (paths.Count == 0 || paths.Any(p => !p.Contains('.'))) continue;
++                var owner = relations[(view, paths[0].Split('.')[0])];
++                throw Refuse(chart, $"'{term}' reads only fields of {owner}, which repeat for every {view} row. Leave it out, or set \"view\" to \"{owner}\".");
++            }
++
++            // What it is split by: one field, so that the database can always read it.
++            var by = Resolve(chart.By);
++            if (Parse(by) is not OperandProperty { PropertyName: var byPath }) throw Refuse(chart, $"\"by\" must be a single field, not '{chart.By}'.");
++            var byType = TypeOf(byPath);
++            var isDate = byType == typeof(DateTime) || byType == typeof(DateOnly) || byType == typeof(DateTimeOffset);
++            var unit = chart.Period?.Trim().ToLowerInvariant() switch
++            {
++                "month" => DateTimeMeasureUnit.Month,
++                "quarter" => DateTimeMeasureUnit.Quarter,
++                "year" => DateTimeMeasureUnit.Year,
++                null or "" => (DateTimeMeasureUnit?)null,
++                _ => throw Refuse(chart, $"the period '{chart.Period}' is not month, quarter or year."),
++            };
++            if (isDate != unit.HasValue) throw Refuse(chart, isDate ? "\"by\" is a date, so \"period\" must be month, quarter or year." : $"\"period\" needs a date in \"by\"; '{chart.By}' is not one.");
++
++            // Base table first, then the way up to the master row, so the master table keeps its own name: the report's filter uses it.
++            var query = new SelectQuery(name);
++            var tables = new Dictionary<string, Table> { [""] = query.AddTable(view) };
++            var up = PathToMaster();
++            Join(up, SqlJoinType.Inner);
++            query.SelectColumn(tables[up], "ID", "Owner");
++            var argument = ToSql(by);
++            // An enum is stored as a number, which says nothing next to a bar.
++            var text = byType!.IsEnum
++                ? string.Concat(Enum.GetValues(byType).Cast<object>().Select(v => $"{argument} = {Convert.ToInt32(v)}, '{v}', ")) + $"ToStr({argument})"
++                : $"ToStr({argument})";
++            // Rows without a value for the field stay visible; rows without a date are in no period.
++            query.SelectExpression(isDate ? argument : $"Iif(IsNull({argument}), '(none)', {text})", "Argument");
++            query.SelectExpression(ToSql(value), "Value");
++
++            return (query, AddSeries);
++
++            static IEnumerable<CriteriaOperator> Terms(CriteriaOperator expression) =>
++                expression is BinaryOperator { OperatorType: BinaryOperatorType.Plus or BinaryOperatorType.Minus } sum
++                    ? Terms(sum.LeftOperand).Concat(Terms(sum.RightOperand)) : [expression];
++
++            string Resolve(string expression)
++            {
++                var repaired = ReportSpecTranslator.RepairChains(Parse(expression).ToString(), view, relations, columns);
++                foreach (var path in FieldPathRewriter.Paths(repaired, view, relations))
++                {
++                    if (path.IsCollection || path.InAggregate) throw Refuse(chart, $"'{expression}' has an aggregate in it.");
++                    var segments = path.Path.Split('.');
++                    var entity = view;
++                    foreach (var segment in segments[..^1])
++                    {
++                        if (!relations.TryGetValue((entity, segment), out var next)) throw Refuse(chart, $"'{segment}' is not a relation of {entity}.");
++                        if (collections.Contains((entity, segment))) throw Refuse(chart, $"'{segment}' leads to many rows. Set \"view\" to the view that holds the value.");
++                        entity = next;
++                    }
++                    if (TypeOf(path.Path) == null) throw Refuse(chart, $"'{segments[^1]}' is not a readable column of {entity}.");
++                }
++                return repaired;
++            }
++
++            // Null for ids and unknown columns: the schema lists neither as a property.
++            Type? TypeOf(string path)
++            {
++                var segments = path.Split('.');
++                var entity = segments[..^1].Aggregate(view, (from, segment) => relations[(from, segment)]);
++                var type = schema.Entities.First(e => e.TableName == entity).Properties.FirstOrDefault(p => p.ColumnName == segments[^1])?.ClrType;
++                return type == null ? null : Nullable.GetUnderlyingType(type) ?? type;
++            }
++
++            string PathToMaster()
++            {
++                if (view == masterView)
++                    return string.IsNullOrWhiteSpace(chart.Per) ? "" : throw Refuse(chart, $"a chart per {masterView} row over {masterView} rows has one row each. Set \"per\" to null or \"view\" to a view below {masterView}.");
++                var level = levelEntities.IndexOf(view);
++                if (level >= 0)
++                {
++                    var entities = levelEntities.Take(level + 1).Reverse().Append(masterView).ToList();
++                    var steps = entities.Zip(entities.Skip(1)).Select(p => ReportSpecTranslator.LookupTo(p.Second, p.First, relations)).ToList();
++                    if (steps.All(s => s != null)) return string.Join(".", steps);
++                }
++                var queue = new Queue<(string Entity, string Path)>([(view, "")]);
++                var seen = new HashSet<string> { view };
++                while (queue.TryDequeue(out var at))
++                    foreach (var ((from, relation), target) in relations)
++                    {
++                        if (from != at.Entity || collections.Contains((from, relation)) || !seen.Add(target)) continue;
++                        var path = at.Path == "" ? relation : at.Path + "." + relation;
++                        if (target == masterView) return path;
++                        queue.Enqueue((target, path));
++                    }
++                throw Refuse(chart, $"{view} rows do not belong to a {masterView} row. \"view\" must be {masterView} or a view below it.");
++            }
++
++            void Join(string path, SqlJoinType joinType)
++            {
++                var (entity, done) = (view, "");
++                foreach (var relation in path.Split('.', StringSplitOptions.RemoveEmptyEntries))
++                {
++                    var target = relations[(entity, relation)];
++                    var next = done == "" ? relation : done + "." + relation;
++                    if (!tables.ContainsKey(next))
++                    {
++                        var used = tables.Values.Any(t => t.ActualName == target);
++                        tables[next] = used ? query.AddTable(target, "t" + tables.Count) : query.AddTable(target);
++                        query.AddRelation(tables[done], tables[next], joinType,
++                            new RelationColumnInfo(SchemaSqlDataSourceFactory.KeyColumn(schema, entity, target), "ID"));
++                    }
++                    (entity, done) = (target, next);
++                }
++            }
++
++            string ToSql(string expression) => FieldPathRewriter.Rewrite(Parse(expression), view, relations, p =>
++            {
++                var split = p.Path.LastIndexOf('.');
++                var path = split < 0 ? "" : p.Path[..split];
++                Join(path, SqlJoinType.LeftOuter);
++                return tables[path].ActualName + "." + p.Path[(split + 1)..];
++            }).ToString();
++
++            void AddSeries(XRChart control)
++            {
++                var format = Regex.Replace(chart.Format ?? "", @"^\{0:|\}$", "");
++                if (format == "") format = function == Aggregate.Count ? "n0" : "n2";
++                var datePattern = unit switch { DateTimeMeasureUnit.Year => ":yyyy", DateTimeMeasureUnit.Quarter => ":Qq yyyy", DateTimeMeasureUnit.Month => ":MMM yyyy", _ => "" };
++
++                if (!string.IsNullOrWhiteSpace(chart.Title))
++                    control.Titles.Add(new ChartTitle { Text = chart.Title.Replace("<", "&lt;"), DXFont = new DevExpress.Drawing.DXFont("Segoe UI", 11, DevExpress.Drawing.DXFontStyle.Bold) });
++                var series = new Series(string.IsNullOrWhiteSpace(chart.Title) ? name : chart.Title, type)
++                {
++                    ArgumentDataMember = "Argument",
++                    ArgumentScaleType = isDate ? ScaleType.DateTime : ScaleType.Qualitative,
++                };
++                var summary = function == Aggregate.Avg ? "AVERAGE([Value])" : "SUM([Value])";
++                if (unit is DateTimeMeasureUnit measure)
++                {
++                    series.DateTimeSummaryOptions.UseAxisMeasureUnit = false; // a pie has no axis and would get a slice per day
++                    series.DateTimeSummaryOptions.MeasureUnit = measure;
++                    series.DateTimeSummaryOptions.SummaryFunction = summary;
++                }
++                else
++                {
++                    series.QualitativeSummaryOptions.SummaryFunction = summary;
++                    series.SeriesPointsSorting = SortingMode.Descending;
++                    series.SeriesPointsSortingKey = SeriesPointKey.Value_1;
++                    if (function != Aggregate.Avg) // "Other" adds the rest up
++                    {
++                        series.TopNOptions.Enabled = true;
++                        series.TopNOptions.Count = MaxCategories;
++                        series.TopNOptions.ShowOthers = true;
++                        series.TopNOptions.OthersArgument = "Other";
++                    }
++                }
++                control.Series.Add(series);
++
++                if (type == ViewType.Pie)
++                {
++                    series.Label.TextPattern = "{VP:p0}";
++                    series.LegendTextPattern = $"{{A{datePattern}}}: {{V:{format}}}";
++                    control.Legend.Visibility = DefaultBoolean.True;
++                    control.Diagram = new SimpleDiagram();
++                    return;
++                }
++
++                control.Legend.Visibility = DefaultBoolean.False;
++                series.Label.TextPattern = $"{{V:{format}}}";
++                series.Label.ResolveOverlappingMode = ResolveOverlappingMode.Default;
++                series.LabelsVisibility = type == ViewType.Bar ? DefaultBoolean.True : DefaultBoolean.False;
++                if (series.Label is BarSeriesLabel label) label.Position = BarSeriesLabelPosition.Top;
++                var diagram = new XYDiagram();
++                control.Diagram = diagram;
++                diagram.AxisY.Label.TextPattern = "{V:n0}";
++                if (unit is DateTimeMeasureUnit axisUnit)
++                {
++                    diagram.AxisX.DateTimeScaleOptions.MeasureUnit = axisUnit;
++                    diagram.AxisX.DateTimeScaleOptions.GridAlignment = (DateTimeGridAlignment)Enum.Parse(typeof(DateTimeGridAlignment), axisUnit.ToString());
++                    diagram.AxisX.Label.TextPattern = $"{{A{datePattern}}}";
++                    // A line through January and June must not suggest revenue in March.
++                    if (type == ViewType.Line)
++                        diagram.AxisX.DateTimeScaleOptions.ProcessMissingPoints = function == Aggregate.Avg ? ProcessMissingPointsMode.InsertEmptyPoints : ProcessMissingPointsMode.InsertZeroValues;
++                }
++                else if (type == ViewType.Bar)
++                {
++                    diagram.Rotated = true; // names need the width
++                    diagram.AxisX.Reverse = true; // largest on top
++                }
++            }
++
++            CriteriaOperator Parse(string? expression)
++            {
++                try { return CriteriaOperator.Parse(expression) ?? throw Refuse(chart, "an expression is empty."); }
++                catch (CriteriaParserException ex) { throw new InvalidOperationException($"Chart '{chart.Title}': '{expression}' does not parse.", ex); }
++            }
++        }
++
++        private static InvalidOperationException Refuse(ChartSpec chart, string reason) => new($"Chart '{chart.Title}': {reason}");
++    }
++}
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportSpecTranslator.cs b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportSpecTranslator.cs
+index 9f08f50..7e89a27 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportSpecTranslator.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportSpecTranslator.cs
+@@ -12,7 +12,10 @@ namespace XafAIReportDesigner.Module.Services
+ {
+     public record ReportSpec(string Title, string MasterView, bool PagePerMasterRow,
+         List<FieldSpec> MasterFields, List<LevelSpec> Levels, List<TotalSpec> Totals,
+-        string? Filter = null, ParameterSpec? Parameter = null, List<string>? Omitted = null);
++        string? Filter = null, ParameterSpec? Parameter = null, List<string>? Omitted = null, List<ChartSpec>? Charts = null);
++    /// <summary>One value over the rows of <paramref name="View"/>, split by one field; see <see cref="ChartBuilder"/>.</summary>
++    /// <param name="Per">The master view: a chart per master row. Null: one at the end of the report, over all rows.</param>
++    public record ChartSpec(string Type, string? Title, string? Per, string View, string Value, string By, string? Period, string? Format);
+     /// <summary>One value the user picks when the report opens, compared for equality with a column of the master view.</summary>
+     public record ParameterSpec(string Column, string? Label);
+     public record FieldSpec(string Expression, string? Label, string? Format);
+@@ -48,10 +51,11 @@ JSON shape:
+     }
+   ],
+   "totals": [ {"label": string, "per": string|null, "expression": string, "format": string|null} ]   // "per": the VIEW whose rows each get their own total, see the rule below
++  "charts": [ {"type": "bar"|"line"|"pie", "title": string, "per": string|null, "view": string, "value": string, "by": string, "period": "month"|"quarter"|"year"|null, "format": string|null} ],   // ONLY when the user asks for a chart, see the chart rule below. Usually []
+   "omitted": [string]                // what the user ASKED FOR and will not find in the printed report, each quoted from the request in the user's own words. Usually []. Never drop a requested part silently, never list something the user did not ask for, no remarks on how you built it
+ }
+ 
+-What a spec cannot do (list such requests in omitted): sorting, grouping, subtotals per period, filtering the rows of a level or filtering on related views, charts, data that is not in the schema below.
++What a spec cannot do (list such requests in omitted): sorting, grouping, subtotals per period, filtering the rows of a level or filtering on related views, charts with more than one value or series, chart types other than bar, line and pie, data that is not in the schema below.
+ 
+ Expression rules (DevExpress criteria language):
+ - masterFields may use ONLY columns of the master view, e.g. [InvoiceNumber], or functions over them: FormatString('{0:d}', [InvoiceDate]).
+@@ -60,6 +64,7 @@ Expression rules (DevExpress criteria language):
+ - Computed columns may use + - * / and parentheses, e.g. [Quantity] * [UnitPrice] * (1 - [Discount] / 100).
+ - totals use aggregates over the innermost level's rows: Sum(expr), Count(), Avg(expr); literals allowed, e.g. Sum(...) * 0.21.
+ - "per" of a total answers "one total for each what?" in the user's words, as a view name: "at the bottom of each invoice: subtotal" and "invoice total" are "Invoices", also when the items sit under the invoice's orders (the total then covers ALL its orders); "order total" is "Orders". Never the innermost view. Null without levels.
++- A chart shows one value split by one field. "view" is the view whose rows are added up or counted: masterView or a view below it, also when the report has no table of it, e.g. "OrderItems" for revenue, "Orders" for a number of orders. "value" is one Sum(expr), Avg(expr) or Count() over those rows and "by" is one field, both written from a row of "view", e.g. "by": "[OrderItemsOrders].[OrderDate]" with "period": "month". "period" is for dates only and required there. "per" is masterView for a chart per masterView row, null for one chart at the end of the report over everything; when the user does not say which, masterView if pagePerMasterRow, else null.
+ - A plain list (one row per record, no details) has "levels": [] and "pagePerMasterRow": false: masterFields are the columns of one table, with "label" as the column header, and totals cover the whole list.
+ - Use ONLY columns and relation names that exist in the schema below. Never invent fields.
+ - Never show raw ID/uuid columns. Do not repeat the same information in masterFields and headerFields.
+@@ -141,6 +146,15 @@ Expression rules (DevExpress criteria language):
+                     sb.Append(band.DataMember).Append(':').Append(band.FilterString).Append(':');
+                 foreach (ExpressionBinding binding in control.ExpressionBindings)
+                     sb.Append(binding.PropertyName).Append('=').Append(binding.Expression).Append(';');
++                if (control is XRChart chart)
++                {
++                    sb.Append(chart.DataMember).Append(';');
++                    foreach (DevExpress.XtraCharts.ChartTitle title in chart.Titles) sb.Append(title.Text).Append(';');
++                    foreach (DevExpress.XtraCharts.Series series in chart.Series)
++                        sb.Append(series.View.GetType().Name).Append(series.ArgumentDataMember).Append(series.FilterString)
++                          .Append(series.DateTimeSummaryOptions.MeasureUnit).Append(series.DateTimeSummaryOptions.SummaryFunction)
++                          .Append(series.QualitativeSummaryOptions.SummaryFunction).Append(';');
++                }
+                 sb.Append('|');
+             }
+             return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+@@ -181,6 +195,7 @@ Expression rules (DevExpress criteria language):
+             var totals = spec.Totals ?? [];
+             if (masterFields.Any(f => string.IsNullOrWhiteSpace(f?.Expression)) ||
+                 totals.Any(t => string.IsNullOrWhiteSpace(t?.Expression)) ||
++                (spec.Charts ?? []).Any(c => string.IsNullOrWhiteSpace(c?.View) || string.IsNullOrWhiteSpace(c.Value) || string.IsNullOrWhiteSpace(c.By)) ||
+                 levels.Any(l => string.IsNullOrWhiteSpace(l?.Relation) ||
+                     (l.HeaderFields ?? []).Any(f => string.IsNullOrWhiteSpace(f?.Expression)) ||
+                     (l.Columns ?? []).Any(c => string.IsNullOrWhiteSpace(c?.Expression))))
+@@ -235,7 +250,8 @@ Expression rules (DevExpress criteria language):
+             // Without levels and page breaks the report is a list: one table row per master row (RPT-017).
+             // ponytail: more than about 8 columns gets cramped, like the table of a level.
+             DetailBand rootDetail;
+-            if (spec.Levels.Count == 0 && !spec.PagePerMasterRow && rootFields.Count > 0)
++            var chartPerRow = spec.Charts?.Any(c => !string.IsNullOrWhiteSpace(c.Per)) == true; // a chart between the rows breaks a table
++            if (spec.Levels.Count == 0 && !spec.PagePerMasterRow && !chartPerRow && rootFields.Count > 0)
+             {
+                 var listColumns = rootFields.Select(AsColumn).ToList();
+                 var listHeader = new GroupHeaderBand { HeightF = 26, Name = "hdr_" + spec.MasterView, RepeatEveryPage = true };
+@@ -333,6 +349,7 @@ Expression rules (DevExpress criteria language):
+                 rootDetail.PageBreak = PageBreak.BeforeBandExceptFirstEntry;
+ 
+             if (!readsParentRow) SchemaSqlDataSourceFactory.KeepOnly(dataSource, views);
++            ChartBuilder.Add(report, schema, spec, levels.Select(l => l.Entity).ToList(), PageWidth);
+             SchemaSqlDataSourceFactory.SelectMasterRows(report, schema, spec.Filter, spec.Parameter);
+             return report;
+ 
+@@ -441,7 +458,7 @@ Expression rules (DevExpress criteria language):
+         }
+ 
+         /// <summary>The relation that leads from a detail entity back to its single master row.</summary>
+-        private static string? LookupTo(string master, string detail, Dictionary<(string, string), string> relations) =>
++        internal static string? LookupTo(string master, string detail, Dictionary<(string, string), string> relations) =>
+             relations.Keys.FirstOrDefault(k => k.Item1 == detail && relations[k] == master).Item2;
+ 
+         /// <summary>
+@@ -594,7 +611,7 @@ Expression rules (DevExpress criteria language):
+         /// is ambiguous by construction (DX reads the first related row there anyway); the
+         /// repair picks the shortest resolvable reading and does not try to tell them apart.
+         /// </summary>
+-        private static string RepairChains(string expression, string contextEntity,
++        internal static string RepairChains(string expression, string contextEntity,
+             Dictionary<(string, string), string> relations, Dictionary<string, HashSet<string>> columns)
+         {
+             // The rows of [Relation].Sum(...) are not guessed: a wrong one is reported by validation.
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/SchemaSqlDataSourceFactory.cs b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/SchemaSqlDataSourceFactory.cs
+index c4196fb..fcefbec 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/SchemaSqlDataSourceFactory.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/SchemaSqlDataSourceFactory.cs
+@@ -91,7 +91,10 @@ namespace XafAIReportDesigner.Module.Services
+                 condition = FieldPathRewriter.Rewrite(condition, view, relations,
+                     p => p.Path.StartsWith(view + ".") ? p.Path : view + "." + p.Path);
+             }
+-            if (parameter == null) { query.FilterString = condition.ToString(); return; }
++            // A chart reads its own rows, joined to the same master table: the same condition selects them (RPT-027).
++            var queries = ((SqlDataSource)report.DataSource).Queries.OfType<SelectQuery>()
++                .Where(q => q == query || schema.Entities.All(e => e.TableName != q.Name)).ToList();
++            if (parameter == null) { foreach (var q in queries) q.FilterString = condition.ToString(); return; }
+ 
+             var name = parameter.Column.Split('.')[^1].Trim('[', ']', ' ');
+             var column = schema.Entities.First(e => e.TableName == view).Properties
+@@ -102,9 +105,12 @@ namespace XafAIReportDesigner.Module.Services
+ 
+             var field = new OperandProperty(view + "." + column.ColumnName);
+             var parameterName = "p" + column.ColumnName;
+-            query.Parameters.Add(new QueryParameter(parameterName, typeof(DevExpress.DataAccess.Expression),
+-                new DevExpress.DataAccess.Expression("?" + parameterName, type)));
+-            query.FilterString = CriteriaOperator.And(condition, new BinaryOperator(field, new OperandParameter(parameterName), BinaryOperatorType.Equal)).ToString();
++            foreach (var q in queries)
++            {
++                q.Parameters.Add(new QueryParameter(parameterName, typeof(DevExpress.DataAccess.Expression),
++                    new DevExpress.DataAccess.Expression("?" + parameterName, type)));
++                q.FilterString = CriteriaOperator.And(condition, new BinaryOperator(field, new OperandParameter(parameterName), BinaryOperatorType.Equal)).ToString();
++            }
+ 
+             // The pick list: the values the filter leaves, without the parameter itself.
+             var choices = SelectQueryFluentBuilder.AddTable(view).SelectColumn(column.ColumnName).SortBy(column.ColumnName).Build(view + "Choices");
+@@ -161,6 +167,12 @@ namespace XafAIReportDesigner.Module.Services
+             var columns = BuildColumnMap(schema);
+             var collections = BuildCollectionRelations(schema);
+             var foreignKeys = ForeignKeys(schema).Select(f => (f.OwnerTable, f.FkColumn)).ToHashSet();
++            // The queries behind charts are not in the schema (RPT-027).
++            foreach (var chart in (report.DataSource as SqlDataSource)?.Relations.Where(r => !columns.ContainsKey(r.DetailQueryName)).ToList() ?? [])
++            {
++                relations[(chart.MasterQueryName, chart.Name)] = chart.DetailQueryName;
++                columns[chart.DetailQueryName] = ["Owner", "Argument", "Value"];
++            }
+ 
+             ValidateBands(report.Bands, ResolveContext(report.DataMember, relations, columns, issues, "report"));
+             if (MasterQuery(report)?.FilterString is { Length: > 0 } filter)
+@@ -325,6 +337,10 @@ namespace XafAIReportDesigner.Module.Services
+             return map;
+         }
+ 
++        /// <summary>The column of <paramref name="owner"/> that holds the ID of its <paramref name="target"/> row.</summary>
++        public static string KeyColumn(SchemaInfo schema, string owner, string target) =>
++            ForeignKeys(schema).Last(f => f.OwnerTable == owner && f.TargetTable == target).FkColumn;
++
+         private static IEnumerable<(string OwnerTable, string FkColumn, string TargetTable)> ForeignKeys(SchemaInfo schema)
+         {
+             foreach (var entity in schema.Entities)
+diff --git a/poc/chart-check.cs b/poc/chart-check.cs
+new file mode 100644
+index 0000000..65d8f1d
+--- /dev/null
++++ b/poc/chart-check.cs
+@@ -0,0 +1,159 @@
++#:project ../XafAIReportDesigner/XafAIReportDesigner.Module/XafAIReportDesigner.Module.csproj
++#:property PublishAot=false
++
++// DB-backed self-check for charts (RPT-027): every bar, point and slice that is drawn has the value the
++// database gives, also after save and load. Read-only; needs the dev PostgreSQL (docker start xaf-postgres).
++// Run:  dotnet run poc/chart-check.cs [-- <folder for PDFs>]        (from the repo root)
++
++using System.Globalization;
++using DevExpress.DataAccess.ConnectionParameters;
++using DevExpress.XtraCharts;
++using DevExpress.XtraReports.UI;
++using Npgsql;
++using XafAIReportDesigner.Module.Services;
++
++CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
++var schema = new ReflectionSchemaDiscoveryService(
++    typeof(XafAIReportDesigner.Module.Attributes.AIVisibleAttribute).Assembly).Schema;
++var parameters = new PostgreSqlConnectionParameters("localhost", 5432, "xafaireportdesigner", "xaf", "xaf123");
++using var db = new NpgsqlConnection("Host=localhost;Port=5432;Database=xafaireportdesigner;Username=xaf;Password=xaf123");
++db.Open();
++var failed = 0;
++
++const string Amount = "Sum([Quantity] * [UnitPrice] * (1 - [Discount] / 100))";
++const string SqlAmount = """sum(i."Quantity" * i."UnitPrice" * (1 - i."Discount" / 100))""";
++const string Items = """FROM "OrderItems" i JOIN "Orders" o ON i."OrderId" = o."ID" JOIN "Customers" c ON o."CustomerId" = c."ID" """;
++List<LevelSpec> levels = [new("CustomersOrders", [new FieldSpec("[OrderDate]", "Date", "d")], []),
++    new("OrdersOrderItems", [], [new ColumnSpec("[OrderItemsProducts].[Name]", "Product", null, false), new ColumnSpec("[Quantity]", "Quantity", null, true)])];
++var customers = new ReportSpec("Customers", "Customers", true, [new FieldSpec("[CompanyName]", null, null)], levels,
++    [new TotalSpec("Pieces", "Sum([Quantity])", "n0", "Customers")]);
++var perMonth = new ChartSpec("bar", "Revenue per month", "Customers", "OrderItems", Amount, "[OrderItemsOrders].[OrderDate]", "month", "{0:n2}");
++static string Period(string unit) => $"""to_char(date_trunc('{unit}', o."OrderDate"), 'YYYY-MM-DD')""";
++
++Check("bar per month, per customer", customers, perMonth, $"""SELECT {Period("month")}, {SqlAmount} {Items} GROUP BY c."ID", 1""");
++Check("bar per month, whole report", customers, perMonth with { Per = null }, $"""SELECT {Period("month")}, {SqlAmount} {Items} GROUP BY 1""");
++Check("bar per quarter", customers, perMonth with { Per = null, Period = "quarter" }, $"""SELECT {Period("quarter")}, {SqlAmount} {Items} GROUP BY 1""");
++Check("pie per year", customers, perMonth with { Per = null, Period = "year", Type = "pie" }, $"""SELECT {Period("year")}, {SqlAmount} {Items} GROUP BY 1""");
++Check("pie per category, per customer", customers,
++    new("pie", "Revenue per category", "Customers", "OrderItems", Amount, "[OrderItemsProducts].[ProductsCategories].[Name]", null, null),
++    $"""SELECT coalesce(g."Name", '(none)'), {SqlAmount} {Items} LEFT JOIN "Products" p ON i."ProductId" = p."ID" LEFT JOIN "Categories" g ON p."CategoryId" = g."ID" GROUP BY c."ID", 1""");
++Check("bar of orders per city", customers, new("bar", "Orders per city", null, "Orders", "Count()", "[ShipCity]", null, null),
++    """SELECT coalesce(o."ShipCity", '(none)'), count(*)::numeric FROM "Orders" o JOIN "Customers" c ON o."CustomerId" = c."ID" GROUP BY 1""", top: 15);
++Check("bar of revenue per product, the rest as Other", customers, perMonth with { Per = null, By = "[OrderItemsProducts].[Name]", Period = null },
++    $"""SELECT coalesce(p."Name", '(none)'), {SqlAmount} {Items} LEFT JOIN "Products" p ON i."ProductId" = p."ID" GROUP BY 1""", top: 15);
++Check("bar of average freight per status", customers, new("bar", "Average freight", null, "Orders", "Avg([Freight])", "[Status]", null, null),
++    """SELECT CASE o."Status" WHEN 0 THEN 'New' WHEN 1 THEN 'Processing' WHEN 2 THEN 'Shipped' WHEN 3 THEN 'Delivered' ELSE 'Cancelled' END, avg(o."Freight") FROM "Orders" o JOIN "Customers" c ON o."CustomerId" = c."ID" GROUP BY 1""");
++// A line shows the months without revenue as zero: without them it would suggest revenue there.
++Check("line per month, per customer", customers, perMonth with { Type = "line" }, $"""
++    WITH r AS (SELECT c."ID" id, date_trunc('month', o."OrderDate") m, {SqlAmount} v {Items} GROUP BY 1, 2),
++    s AS (SELECT id, generate_series(min(m), max(m), interval '1 month') m FROM r GROUP BY id)
++    SELECT to_char(s.m, 'YYYY-MM-DD'), coalesce(r.v, 0) FROM s LEFT JOIN r USING (id, m)
++    """);
++// A list: the chart sits under the table, below the totals, over the list's own rows.
++var list = new ReportSpec("Orders", "Orders", false, [new FieldSpec("[OrderDate]", "Date", "d"), new FieldSpec("[Freight]", "Freight", "n2")], [],
++    [new TotalSpec("Freight", "Sum([Freight])", "n2")]);
++var freight = new ChartSpec("bar", "Freight per month", null, "Orders", "Sum([Freight])", "[OrderDate]", "month", null);
++Check("list: freight per month", list, freight, $"""SELECT {Period("month")}, sum(o."Freight") FROM "Orders" o GROUP BY 1""");
++Check("invoices: revenue per product", new ReportSpec("Invoices", "Invoices", true, [new FieldSpec("[InvoiceNumber]", null, null)], [], []),
++    new("bar", "Per product", "Invoices", "OrderItems", Amount, "[OrderItemsProducts].[Name]", null, null),
++    $"""SELECT p."Name", {SqlAmount} FROM "OrderItems" i JOIN "Orders" o ON i."OrderId" = o."ID" JOIN "Products" p ON i."ProductId" = p."ID" WHERE o."InvoiceId" IS NOT NULL GROUP BY o."InvoiceId", 1""", top: 15);
++// Rows without the date are in no period and a missing related row shows as (none).
++Check("orders shipped per month", customers, new("bar", "Shipped", null, "Orders", "Count()", "[ShippedDate]", "month", null),
++    """SELECT to_char(date_trunc('month', "ShippedDate"), 'YYYY-MM-DD'), count(*)::numeric FROM "Orders" WHERE "CustomerId" IS NOT NULL AND "ShippedDate" IS NOT NULL GROUP BY 1""");
++Check("orders per invoice status", customers, new("bar", "Invoices", null, "Orders", "Count()", "[OrdersInvoices].[Status]", null, null),
++    """SELECT CASE v."Status" WHEN 0 THEN 'Draft' WHEN 1 THEN 'Sent' WHEN 2 THEN 'Paid' WHEN 3 THEN 'Overdue' WHEN 4 THEN 'Cancelled' ELSE '(none)' END, count(*)::numeric FROM "Orders" o LEFT JOIN "Invoices" v ON o."InvoiceId" = v."ID" WHERE o."CustomerId" IS NOT NULL GROUP BY 1""");
++// The report's filter and the value picked at the start select the chart's rows too.
++Check("filter and picked country", customers with { Filter = "Contains([CompanyName], 'a')", Parameter = new ParameterSpec("Country", "Country") }, perMonth with { Per = null },
++    $"""SELECT {Period("month")}, {SqlAmount} {Items} WHERE c."CompanyName" LIKE '%a%' AND c."Country" = 'Germany' GROUP BY 1""");
++Check("list with a filter", list with { Filter = "[Freight] >= 20" }, freight, $"""SELECT {Period("month")}, sum(o."Freight") FROM "Orders" o WHERE o."Freight" >= 20 GROUP BY 1""");
++
++// What would draw a wrong or empty chart is refused, so that the model tries again.
++Refused("freight counted per item", perMonth with { Value = "Sum([OrderItemsOrders].[Freight])" });
++Refused("freight added to every item", perMonth with { Value = "Sum([Quantity] * [UnitPrice] + [OrderItemsOrders].[Freight])" });
++Refused("a count of a field", perMonth with { Value = "Count([Quantity])" });
++Refused("customers per customer", new("bar", "x", "Customers", "Customers", "Count()", "[Country]", null, null));
++Refused("a date without a period", perMonth with { Period = null });
++Refused("a period without a date", perMonth with { By = "[OrderItemsProducts].[Name]" });
++Refused("two aggregates", perMonth with { Value = "Sum([Quantity]) / Count()" });
++Refused("split by an id", perMonth with { By = "[OrderId]", Period = null });
++Refused("a view above the master", perMonth with { View = "Categories", Value = "Count()", By = "[Name]", Period = null });
++Refused("an unknown type", perMonth with { Type = "radar" });
++Refused("a pie of averages", perMonth with { Type = "pie", Value = "Avg([Quantity])" });
++Refused("per a level", perMonth with { Per = "Orders" });
++Refused("through many rows", perMonth with { View = "Orders", Value = "Sum([OrdersOrderItems].[Quantity])", By = "[OrderDate]" });
++
++Console.WriteLine(failed == 0 ? "chart-check: all assertions passed" : $"chart-check: {failed} FAILED");
++return failed;
++
++void Check(string what, ReportSpec spec, ChartSpec chart, string sql, int top = int.MaxValue)
++{
++    using var built = ReportSpecTranslator.BuildReport(spec with { Charts = [chart] }, schema, "chart-check", parameters);
++    var issues = SchemaSqlDataSourceFactory.ValidateBindings(built, schema);
++    if (issues.Count > 0) Fail($"{what}: {string.Join("; ", issues)}");
++    ReportSpecTranslator.AttachSpec(built, "{}", "p");
++    using var layout = new MemoryStream();
++    built.SaveLayoutToXml(layout);
++    layout.Position = 0;
++    using var loaded = new XtraReport();
++    loaded.LoadLayoutFromXml(layout);
++    if (ReportSpecTranslator.HasManualEdits(loaded)) Fail($"{what}: reads as edited by hand after loading");
++    if (chart == perMonth)
++    {
++        var options = loaded.AllControls<XRChart>().Single().Series[0].DateTimeSummaryOptions;
++        options.MeasureUnit = DateTimeMeasureUnit.Year;
++        if (!ReportSpecTranslator.HasManualEdits(loaded)) Fail($"{what}: a changed chart does not read as edited by hand");
++        options.MeasureUnit = DateTimeMeasureUnit.Month;
++    }
++
++    var expected = Expected(sql, top);
++    foreach (var report in new[] { built, loaded })
++    {
++        foreach (var source in DevExpress.XtraReports.DataSourceManager.GetDataSources(report, includeSubReports: true).OfType<DevExpress.DataAccess.Sql.SqlDataSource>().Distinct())
++            source.ConnectionParameters = parameters;
++        report.RequestParameters = false;
++        if (report.Parameters.Count > 0) report.Parameters[0].Value = "Germany";
++        var drawn = new List<(string, double)>();
++        foreach (var control in report.AllControls<XRChart>())
++            control.CustomDrawSeriesPoint += (_, e) => drawn.Add((
++                e.SeriesPoint.ActualArgumentScaleType() == ScaleType.DateTime ? Start(e.SeriesPoint.DateTimeArgument, chart.Period!) : e.SeriesPoint.Argument,
++                // The zero a line gets for a month without rows is drawn as 0 but reported as NaN.
++                chart.Type == "line" && double.IsNaN(e.SeriesPoint.Values[0]) ? 0 : Math.Round(e.SeriesPoint.Values[0], 2)));
++        report.CreateDocument();
++        var missing = new List<(string, double)>(expected);
++        var extra = drawn.Where(d => !missing.Remove(missing.FirstOrDefault(m => m.Item1 == d.Item1 && Math.Abs(m.Item2 - d.Item2) < 0.011))).ToList();
++        var name = what + (report == loaded ? ", after save and load" : "");
++        if (expected.Count > 0 && missing.Count == 0 && extra.Count == 0) Console.WriteLine($"  ok   {name} ({drawn.Count})");
++        else Fail($"{name}: expected {expected.Count}, drawn {drawn.Count}, missing {string.Join(" ", missing.Take(4))}, extra {string.Join(" ", extra.Take(4))}");
++        if (report == loaded && args.Length > 0) report.ExportToPdf(Path.Combine(args[0], what.Replace(':', ' ') + ".pdf"));
++    }
++}
++
++List<(string, double)> Expected(string sql, int top)
++{
++    var rows = new List<(string, double)>();
++    using var command = new NpgsqlCommand(sql, db);
++    using var reader = command.ExecuteReader();
++    while (reader.Read()) rows.Add((reader.GetString(0), Math.Round((double)reader.GetDecimal(1), 2)));
++    if (rows.Count <= top || rows.Select(r => r.Item1).Distinct().Count() < rows.Count) return rows;
++    rows = rows.OrderByDescending(r => r.Item2).ToList();
++    return [.. rows.Take(top), ("Other", Math.Round(rows.Skip(top).Sum(r => r.Item2), 2))];
++}
++
++static string Start(DateTime date, string period) => new DateTime(date.Year,
++    period == "year" ? 1 : period == "quarter" ? (date.Month - 1) / 3 * 3 + 1 : date.Month, 1).ToString("yyyy-MM-dd");
++
++void Refused(string what, ChartSpec chart)
++{
++    try { ReportSpecTranslator.BuildReport(customers with { Charts = [chart] }, schema, "chart-check", parameters).Dispose(); }
++    catch (InvalidOperationException ex) { Console.WriteLine($"  ok   refused: {what} ({ex.Message})"); return; }
++    Fail($"not refused: {what}");
++}
++
++void Fail(string message) { failed++; Console.WriteLine("  FAIL " + message); }
++
++static class Points
++{
++    // A date point has no text argument of its own.
++    public static ScaleType ActualArgumentScaleType(this SeriesPoint point) =>
++        point.DateTimeArgument > DateTime.MinValue ? ScaleType.DateTime : ScaleType.Qualitative;
++}
+diff --git a/poc/prompt-check.cs b/poc/prompt-check.cs
+index b5cdd34..0a65f3b 100644
+--- a/poc/prompt-check.cs
++++ b/poc/prompt-check.cs
+@@ -1,6 +1,6 @@
+ #:project ../XafAIReportDesigner/XafAIReportDesigner.Module/XafAIReportDesigner.Module.csproj
+ #:property PublishAot=false
+-// Which rows does the model give a total to? Prompts that differ from the examples in the system
++// Which rows does the model give a total to, and which chart does it make? Prompts that differ from the examples in the system
+ // prompt. Run it after ANY change to that text: an unrelated line once moved 12 of 15 invoice
+ // totals to the orders. Costs API credit; needs the xaf-postgres container.
+ // Run from the repo root:  dotnet run poc/prompt-check.cs -- <runs per prompt> [model]
+@@ -23,6 +23,11 @@ var parameters = new PostgreSqlConnectionParameters("localhost", 5432, "xafairep
+     ("Customers with their orders and the order lines; a subtotal after each order.", "Orders"),
+     ("Categories with their products and how often each was ordered: list the order lines with quantity, and the total quantity per category.", "Categories"),
+     ("Suppliers with products and the order lines of each product, total quantity per product", "Products"),
++    // Charts (RPT-027). The prompts above must get none.
++    ("One page per customer with company name and city, the orders with their items, and at the bottom a bar chart of the revenue per month.", "chart per Customers: OrderItems by month"),
++    ("List of all products with name, category and unit price. At the end a pie chart of the number of products per category.", "one chart: Products Count by category"),
++    ("Per medewerker een pagina met naam en de orders (datum, klant, vracht), met daaronder een lijngrafiek van de gemiddelde vrachtkosten per kwartaal. Aan het eind van het rapport een staafgrafiek van de omzet per land van de klant.", "line per Employees: Orders Avg by quarter; one bar: OrderItems Sum by country"),
++    ("Customers with their orders. Add a chart comparing the revenue of 2023 and 2024 per month, and a scatter plot of freight against order amount.", "omitted: both charts"),
+ ];
+ foreach (var (prompt, owner) in cases)
+ {
+@@ -30,10 +35,14 @@ foreach (var (prompt, owner) in cases)
+     {
+         try
+         {
+-            var r = await SpecPipeline.RollBestAsync(client, service.Schema, system, prompt, prompt, "X", parameters);
++            var refused = "";
++            var r = await SpecPipeline.RollBestAsync(client, service.Schema, system, prompt, prompt, "X", parameters,
++                status => { if (status.Contains("failed")) refused += " | " + status; });
+             if (r.Report == null) return "NO REPORT";
+             var s = JsonSerializer.Deserialize<ReportSpec>(r.SpecJson!)!;
+-            return $"{s.MasterView}>{string.Join(">", s.Levels.Select(l => l.Relation + (l.HeaderFields.Count > 0 ? "+" : "")))} per {string.Join(",", s.Totals.Select(t => t.Per).Distinct())} issues {r.Issues!.Count}";
++            return $"{s.MasterView}>{string.Join(">", s.Levels.Select(l => l.Relation + (l.HeaderFields.Count > 0 ? "+" : "")))} per {string.Join(",", s.Totals.Select(t => t.Per).Distinct())} issues {r.Issues!.Count}"
++                + string.Concat((s.Charts ?? []).Select(c => $"\n       {c.Type} per {c.Per ?? "-"}: {c.View} {c.Value} by {c.By} {c.Period}"))
++                + string.Concat((s.Omitted ?? []).Select(o => "\n       omitted: " + o)) + refused;
+         }
+         catch (Exception ex) { return "EXCEPTION " + ex.Message[..Math.Min(160, ex.Message.Length)]; }
+     }));

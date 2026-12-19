@@ -1,5 +1,11 @@
 # Done
 
+#### RPT-026: Anthropic as default provider, claude-opus-5-5 as default model (ID: 3633)
+
+Completed 2026-12-19 (commit a0afa97). Both hosts get models and clients from `AIModels`; a provider takes
+part when its key is set. Claude needs an output limit and the answer schema as an instruction. Reports with
+five or more fields per order no longer read as edited by hand. Martin tested the WinForms designer.
+
 #### RPT-025: Newer models in the benchmark, gpt-6-luna as default (ID: 3632)
 
 Completed 2026-12-19 (commit fb4ea57). Our pipeline was right in 80 of 80 runs with gpt-6.2-sol, gpt-6.1-terra,
