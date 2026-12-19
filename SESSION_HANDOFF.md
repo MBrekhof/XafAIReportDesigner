@@ -2,7 +2,7 @@
 
 ## State
 
-Branch `board-fixes` has RPT-017, RPT-020, RPT-021, RPT-022 and RPT-024. It is pushed and not merged to `master`. Codex reviewed it in four rounds; the records are in `DOCS/reviews/`.
+RPT-017, RPT-020, RPT-021, RPT-022 and RPT-024 are merged to `master`. Codex reviewed it in four rounds; the records are in `DOCS/reviews/`.
 
 - **RPT-017:** a list without details prints as one table, with its totals at the end.
 - **RPT-020:** we keep our own pipeline. Numbers and reasons: `DOCS/RPT-020-benchmark.md`.
@@ -12,8 +12,7 @@ Branch `board-fixes` has RPT-017, RPT-020, RPT-021, RPT-022 and RPT-024. It is p
 
 ## Next
 
-1. Merge `board-fixes` to `master` when Martin agrees.
-2. Martin confirms the cards in Review. Each confirmed card then gets its entry in `DOCS/DONE.md`, and RPT-017 leaves `TODO.md`. RPT-023 is Done and still needs its entry.
+Martin confirmed all cards on 2026-12-19. No work is open.
 
 ## Not tested
 
