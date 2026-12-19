@@ -19,16 +19,15 @@ static class Program
             .AddJsonFile("appsettings.Development.json", optional: true, reloadOnChange: false)
             .Build();
 
-        // API key for the own AI pipeline (LLMTornado — any provider/model).
-        var apiKey = configuration["OpenAI:ApiKey"];
-
-        if (string.IsNullOrWhiteSpace(apiKey))
+        // Keys and default model for the own AI pipeline (LLMTornado — any provider/model).
+        AIModels models;
+        try
         {
-            MessageBox.Show(
-                "OpenAI API key is not configured.\n\nSet the \"OpenAI:ApiKey\" value in appsettings.Development.json.",
-                "Configuration Error",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Error);
+            models = new AIModels(configuration["Anthropic:ApiKey"], configuration["OpenAI:ApiKey"], configuration["AI:GenerateModel"]);
+        }
+        catch (InvalidOperationException ex)
+        {
+            MessageBox.Show(ex.Message, "Configuration Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
 
@@ -56,7 +55,6 @@ static class Program
                 ["XafAIReportDesigner"] = xpoConnectionString
             });
 
-        Application.Run(new AIReportDesignerForm(connectionString, schemaService, apiKey,
-            configuration["OpenAI:GenerateModel"] ?? "gpt-5.4-mini"));
+        Application.Run(new AIReportDesignerForm(connectionString, schemaService, models));
     }
 }

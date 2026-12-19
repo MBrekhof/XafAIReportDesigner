@@ -37,19 +37,17 @@ builder.Services.AddScoped<DevExpress.DataAccess.Web.IConnectionProviderFactory,
 
 builder.Services.AddSingleton(new ReflectionSchemaDiscoveryService(
     typeof(XafAIReportDesigner.Module.Attributes.AIVisibleAttribute).Assembly));
+var models = new AIModels(builder.Configuration["Anthropic:ApiKey"], builder.Configuration["OpenAI:ApiKey"], builder.Configuration["AI:GenerateModel"]);
+builder.Services.AddSingleton(models);
 builder.Services.AddSingleton(sp => new AIReportService(
     sp.GetRequiredService<ReflectionSchemaDiscoveryService>(),
-    connectionString,
-    builder.Configuration["OpenAI:ApiKey"] ?? throw new InvalidOperationException(
-        "OpenAI:ApiKey is not configured (appsettings.Development.json)."),
-    builder.Configuration["OpenAI:GenerateModel"] ?? "gpt-5.4-mini"));
+    connectionString, models));
 builder.Services.AddSingleton(sp => new ReportDataV2Store(connectionString));
 builder.Services.AddScoped<UiState>(); // per-circuit: the model picked in the top bar
 
 // "Fix Issues with AI" in the designer's error list (RPT-021). The user approves every change.
-// It sends the error, field names and expressions, no rows. It calls tools, which gpt-6 models
-// refuse on the Chat Completions API that LLMTornado uses here.
-builder.Services.AddScoped<IChatClient>(sp => sp.GetRequiredService<AIReportService>().CreateChatClient());
+// It sends the error, field names and expressions, no rows.
+builder.Services.AddScoped<IChatClient>(_ => models.CreateFixIssuesClient());
 builder.Services.AddDevExpressAI(ai => ai.AddWebReportingAIIntegration(r => r.AddReportDesignTroubleshooter()));
 
 var app = builder.Build();

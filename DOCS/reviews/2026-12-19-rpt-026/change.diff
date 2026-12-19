@@ -1,0 +1,676 @@
+diff --git a/CLAUDE.md b/CLAUDE.md
+index 4f836ab..8c94d88 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -73,7 +73,12 @@ There is no formal test suite.
+ 
+ ### Hard-won constraints (verified, do not regress)
+ 
+-- The own pipeline has no model restriction (default gpt-6-luna, `OpenAI:GenerateModel`).
++- The own pipeline has no model restriction (default claude-opus-5-5, `AI:GenerateModel`). Both
++  hosts get their models and chat clients from `AIModels` (Module, RPT-026); a provider takes part
++  when its key is set.
++- Claude through LLMTornado needs two corrections, both in `AIModels`: an output limit (without one
++  it asks for 1024 tokens, which cuts off a larger spec), and the answer schema as an instruction
++  (Claude refuses the schema of "Fix Issues with AI").
+   Historical: the removed DX CTP workflow ran ONLY on gpt-5.2 at Temperature 1 — if the DX AI
+   integration is ever revisited, start from the DONE.md recipes, not from scratch.
+ - ANY edit of `SpecInstructions` can shift unrelated output: one reworded comment moved 12 of 15
+@@ -82,8 +87,9 @@ There is no formal test suite.
+ - `SpecPipeline` stores the result schema in the layout (`RebuildResultSchema`). Without it the
+   designers flag every correct binding, and "Fix Issues with AI" works on those (RPT-021).
+ - "Fix Issues with AI" calls tools; gpt-6 models refuse those on Chat Completions, which LLMTornado
+-  uses here (terra and luna accept them only with reasoning effort "none"). So both hosts pin it to gpt-5.4-mini, apart from the default model (RPT-025). Our own
+-  pipeline uses no tools.
++  uses here (terra and luna accept them only with reasoning effort "none"). So it runs on
++  claude-opus-5-5, or on gpt-5.4-mini without an Anthropic key, whatever the default model is.
++  Our own pipeline uses no tools.
+ - The web designer adds empty margin bands on every save; `LayoutFingerprint` skips them.
+ - Repair-style requests (`PromptToReportRequest` with an existing report) regenerate broadly AND
+   mutate the passed instance — use fresh-roll + keep-best instead.
+@@ -108,9 +114,14 @@ There is no formal test suite.
+ Create `appsettings.Development.json` in the ReportDesigner project:
+ ```json
+ {
++  "AI": {
++    "GenerateModel": "claude-opus-5-5"
++  },
++  "Anthropic": {
++    "ApiKey": "sk-ant-..."
++  },
+   "OpenAI": {
+-    "ApiKey": "sk-...",
+-    "GenerateModel": "gpt-6-luna"
++    "ApiKey": ""
+   },
+   "Database": {
+     "ConnectionString": "Host=localhost;Port=5432;Database=xafaireportdesigner;Username=xaf;Password=xaf123",
+@@ -119,4 +130,5 @@ Create `appsettings.Development.json` in the ReportDesigner project:
+ }
+ ```
+ 
+-The OpenAI API key is required. The app shows an error dialog if not configured.
++The key of the default model's provider is required; without it the app does not start and says which
++setting is missing. The other key only adds that provider's models to the dropdown.
+diff --git a/DOCS/RPT-020-benchmark.md b/DOCS/RPT-020-benchmark.md
+index c3efba9..53feb21 100644
+--- a/DOCS/RPT-020-benchmark.md
++++ b/DOCS/RPT-020-benchmark.md
+@@ -53,9 +53,11 @@ The seconds and tokens of gpt-6.1-terra on the customers report leave out the ru
+ 
+ **Read by eye, one Opus invoice of each pipeline.** DevExpress's is the nicer document, with a "Bill to" block and a styled table, but its dates print a time ("1/15/2024 12:00:00 AM"). The test data has invoices with orders of several customers. DevExpress printed only the first customer above all items; ours printed each customer with their own items. The script does not check this: "correct" covers rows, amounts and pages.
+ 
+-Totals at the right level (`poc/prompt-check.cs`, 8 runs of six prompts): 48 of 48 for each of the three gpt-6 models. gpt-5.4-mini had 47 of 48. Claude was not tested here.
++Totals at the right level (`poc/prompt-check.cs`, 8 runs of six prompts): 48 of 48 for each of the three gpt-6 models. gpt-5.4-mini had 47 of 48. claude-opus-5-5 also had 48 of 48 (RPT-026).
+ 
+-### The default model is now gpt-6-luna
++### The default model: gpt-6-luna, then claude-opus-5-5
++
++**RPT-026, later the same day:** the default is now claude-opus-5-5, because the app will run on Anthropic keys. It was as good as gpt-6-luna in every test: 20 of 20 in the benchmark, 48 of 48 totals and 20 of 20 changes with Modify. It costs about $0.03 to $0.04 per report; gpt-6-luna stays well under a cent. "Fix Issues with AI" runs on claude-opus-5-5 too, and on gpt-5.4-mini only without an Anthropic key. The rest of this section is about gpt-6-luna, which stays in the dropdown.
+ 
+ It was right in all 20 benchmark runs, is about as fast as gpt-5.4-mini, and costs $0.10 / $0.50 per million input / output tokens instead of $0.75 / $4.50.
+ 
+diff --git a/README.md b/README.md
+index c5aeea5..3ea8d8a 100644
+--- a/README.md
++++ b/README.md
+@@ -52,10 +52,10 @@ only with Claude Opus 5.5 (`DOCS/RPT-020-benchmark.md`). One DevExpress AI featu
+   names containing `/` or `\` are rejected up front (they double as web designer URLs). Saved
+   layouts store the connection *name only* and credentials are restored on load.
+ - **Fix Issues with AI** — in the designer's error list (Report Design Analyzer), both hosts.
+-  DevExpress's feature, always on gpt-5.4-mini: it proposes a repair per error, for example a
++  DevExpress's feature, always on claude-opus-5-5: it proposes a repair per error, for example a
+   misspelled field, and you approve each change. It sends error texts, field names and
+-  expressions, no rows. It calls tools, which gpt-6 models refuse on the Chat Completions API at
+-  their default settings, so the model is fixed in the code. An applied fix counts as a hand edit for Modify via AI.
++  expressions, no rows. Without an Anthropic key it runs on gpt-5.4-mini: it calls tools, which
++  gpt-6 models refuse on the Chat Completions API at their default settings. An applied fix counts as a hand edit for Modify via AI.
+ - Full DevExpress Report Designer ribbon UI (WinForms).
+ - **Web designer** — the same pipeline + the browser Report Designer (`DxReportDesigner`).
+   The home page (DevExpress Blazor) lists every report with search, an `AI` badge for
+@@ -71,8 +71,9 @@ only with Claude Opus 5.5 (`DOCS/RPT-020-benchmark.md`). One DevExpress AI featu
+ 
+ - .NET 10.0 SDK
+ - PostgreSQL (a `postgres:17` container works; seed with `seed-postgres.sql`)
+-- OpenAI API key. Any capable model works (default `gpt-6-luna`; pick per generation via
+-  the ribbon's Model dropdown).
++- Anthropic API key (default model `claude-opus-5-5`, about $0.04 per report). OpenAI works too:
++  set its key and, when it is the only one, `AI:GenerateModel` to for example `gpt-6-luna`. The
++  Model dropdown shows the models of every provider that has a key.
+ - DevExpress 26.2 license
+ 
+ ## Quick Start
+@@ -86,9 +87,14 @@ only with Claude Opus 5.5 (`DOCS/RPT-020-benchmark.md`). One DevExpress AI featu
+ 2. Create `XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/appsettings.Development.json`:
+    ```json
+    {
++     "AI": {
++       "GenerateModel": "claude-opus-5-5"
++     },
++     "Anthropic": {
++       "ApiKey": "sk-ant-your-key-here"
++     },
+      "OpenAI": {
+-       "ApiKey": "sk-your-key-here",
+-       "GenerateModel": "gpt-6-luna"
++       "ApiKey": ""
+      },
+      "Database": {
+        "ConnectionString": "Host=localhost;Port=5432;Database=xafaireportdesigner;Username=xaf;Password=xaf123",
+@@ -98,6 +104,7 @@ only with Claude Opus 5.5 (`DOCS/RPT-020-benchmark.md`). One DevExpress AI featu
+    ```
+    The web host reads the same file shape from
+    `XafAIReportDesigner/XafAIReportDesigner.Web/appsettings.Development.json`.
++   `poc/set-anthropic-key.ps1` asks for the Anthropic key and writes it to both files.
+ 3. Build and run:
+    ```bash
+    dotnet build XafAIReportDesigner.slnx
+@@ -123,7 +130,7 @@ only with Claude Opus 5.5 (`DOCS/RPT-020-benchmark.md`). One DevExpress AI featu
+   pick"). Both work on the report's main table only, and an enum shows its number in the pick
+   list. The database applies them to that table; related tables are still loaded whole.
+ - Check the totals of a new report: a model can put a total at the wrong level (per order
+-  instead of per invoice; gpt-5.4-mini in 1 of 48 test runs, gpt-6-luna in 0 of 48), and not
++  instead of per invoice; gpt-5.4-mini in 1 of 48 test runs, claude-opus-5-5 in 0 of 48), and not
+   every such case gives a warning.
+ - Reports saved before RPT-021 hold no result schema, so the designer's error list shows errors
+   on correct fields. Generate or modify the report again before using *Fix Issues with AI*.
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/AIModels.cs b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/AIModels.cs
+new file mode 100644
+index 0000000..eca289a
+--- /dev/null
++++ b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/AIModels.cs
+@@ -0,0 +1,68 @@
++#nullable enable
++using LlmTornado;
++using LlmTornado.Code;
++using LlmTornado.Microsoft.Extensions.AI;
++using Microsoft.Extensions.AI;
++
++namespace XafAIReportDesigner.Module.Services
++{
++    /// <summary>
++    /// The models both hosts offer and the chat client for each (RPT-026). Claude is the default;
++    /// a provider takes part when its API key is set.
++    /// </summary>
++    public sealed class AIModels
++    {
++        private readonly string? _anthropicKey, _openAiKey;
++
++        public AIModels(string? anthropicKey, string? openAiKey, string? defaultModel)
++        {
++            (_anthropicKey, _openAiKey) = (anthropicKey, openAiKey);
++            Default = string.IsNullOrWhiteSpace(defaultModel) ? "claude-opus-5-5" : defaultModel;
++            Key(Default); // a missing key must stop the start of the app, not the first report
++            string[] known = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6-luna", "gpt-6.2-sol", "gpt-5.4-mini"];
++            Available = known.Prepend(Default).Distinct().Where(HasKey).ToArray();
++        }
++
++        public string Default { get; }
++
++        /// <summary>The default model first, then the other models that have a key.</summary>
++        public string[] Available { get; }
++
++        public IChatClient CreateChatClient(string model)
++        {
++            var provider = IsClaude(model) ? LLmProviders.Anthropic : LLmProviders.OpenAi;
++            var client = new TornadoApi([new ProviderAuthentication(provider, Key(model))]).AsChatClient(model);
++            if (!IsClaude(model)) return client;
++            return client.AsBuilder().ConfigureOptions(o =>
++            {
++                // Without a limit LLMTornado asks Claude for 1024 tokens at most, which cuts off a larger report spec.
++                o.MaxOutputTokens ??= 16000;
++                // Claude refuses the answer schema of DevExpress's "Fix Issues with AI" (it has objects
++                // with free property names), so the schema goes along as an instruction.
++                if (o.ResponseFormat is ChatResponseFormatJson { Schema: { } schema })
++                {
++                    o.ResponseFormat = null;
++                    o.Instructions += "\n\nYour final answer must be only a JSON object that matches this JSON schema, " +
++                        "without any text or code fence around it:\n" + schema.GetRawText();
++                }
++            }).Build();
++        }
++
++        /// <summary>
++        /// For DevExpress's "Fix Issues with AI", which calls tools. gpt-6 models refuse those on the
++        /// Chat Completions API that LLMTornado uses, so without a Claude key it runs on gpt-5.4-mini.
++        /// </summary>
++        public IChatClient CreateFixIssuesClient() =>
++            CreateChatClient(HasKey("claude-opus-5-5") ? "claude-opus-5-5" : "gpt-5.4-mini");
++
++        private static bool IsClaude(string model) => model.StartsWith("claude-", StringComparison.OrdinalIgnoreCase);
++
++        private bool HasKey(string model) => !string.IsNullOrWhiteSpace(IsClaude(model) ? _anthropicKey : _openAiKey);
++
++        private string Key(string model) => HasKey(model)
++            ? (IsClaude(model) ? _anthropicKey : _openAiKey)!
++            : throw new InvalidOperationException(
++                $"The model {model} needs an API key. Set \"{(IsClaude(model) ? "Anthropic" : "OpenAI")}:ApiKey\" in appsettings.Development.json, " +
++                "or choose another default model with \"AI:GenerateModel\".");
++    }
++}
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportSpecTranslator.cs b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportSpecTranslator.cs
+index 4fa1297..9f08f50 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportSpecTranslator.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportSpecTranslator.cs
+@@ -132,6 +132,8 @@ Expression rules (DevExpress criteria language):
+                 // The web designer adds these on every save; what someone puts in them still counts.
+                 if (control is TopMarginBand or BottomMarginBand) continue;
+                 var b = control.BoundsF;
++                // Follows from the content and is not saved: a tall one is back at 100 after loading (RPT-026).
++                if (control is DetailReportBand) b.Height = 100;
+                 sb.Append(control.GetType().Name).Append(':')
+                   .Append(FormattableString.Invariant($"{b.X},{b.Y},{b.Width},{b.Height}"))
+                   .Append(':').Append(control.Text).Append(':');
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Module/XafAIReportDesigner.Module.csproj b/XafAIReportDesigner/XafAIReportDesigner.Module/XafAIReportDesigner.Module.csproj
+index a41b0ef..b32cb25 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Module/XafAIReportDesigner.Module.csproj
++++ b/XafAIReportDesigner/XafAIReportDesigner.Module/XafAIReportDesigner.Module.csproj
+@@ -12,7 +12,8 @@
+     <PackageReference Include="DevExpress.Persistent.Base" Version="26.2.3" />
+     <PackageReference Include="DevExpress.Persistent.BaseImpl.EFCore" Version="26.2.3" />
+     <PackageReference Include="DevExpress.Reporting.Core" Version="26.2.3" />
+-    <PackageReference Include="Microsoft.Extensions.AI.Abstractions" Version="10.*" />
++    <PackageReference Include="LlmTornado" Version="*" />
++    <PackageReference Include="LlmTornado.Microsoft.Extensions.AI" Version="*" />
+     <PackageReference Include="Microsoft.EntityFrameworkCore.Proxies" Version="10.0.16" />
+     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16">
+       <PrivateAssets>none</PrivateAssets>
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/AIReportDesignerForm.cs b/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/AIReportDesignerForm.cs
+index 705b347..c35ce70 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/AIReportDesignerForm.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/AIReportDesignerForm.cs
+@@ -11,10 +11,6 @@ using DevExpress.XtraBars;
+ using DevExpress.XtraBars.Ribbon;
+ using DevExpress.XtraReports.UI;
+ using DevExpress.XtraReports.UserDesigner;
+-using LlmTornado;
+-using LlmTornado.Code;
+-using LlmTornado.Microsoft.Extensions.AI;
+-using Microsoft.Extensions.AI;
+ using Npgsql;
+ using XafAIReportDesigner.Module.Services;
+ 
+@@ -32,19 +28,17 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
+     private readonly string _connectionString;
+     private readonly ReportDataV2Store _store;
+     private readonly ReflectionSchemaDiscoveryService _schemaService;
+-    private readonly string _apiKey;
+-    private readonly string _defaultGenerateModel;
++    private readonly AIModels _models;
+     private readonly BehaviorManager _behaviors = new();
+     private BarEditItem? _modelItem;
+ 
+     public AIReportDesignerForm(string connectionString, ReflectionSchemaDiscoveryService schemaService,
+-        string apiKey, string defaultGenerateModel)
++        AIModels models)
+     {
+         _connectionString = connectionString;
+         _store = new ReportDataV2Store(connectionString);
+         _schemaService = schemaService;
+-        _apiKey = apiKey;
+-        _defaultGenerateModel = defaultGenerateModel;
++        _models = models;
+ 
+         Text = "AI Report Designer";
+         WindowState = FormWindowState.Maximized;
+@@ -69,7 +63,7 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
+             mdiController.AddService(typeof(IConnectionProviderService), connectionService);
+ 
+             // "Fix Issues with AI" in the error list (RPT-021); see the web host's Program.cs.
+-            AIExtensionsContainerDesktop.Default.RegisterChatClient(CreateChatClient("gpt-5.4-mini"));
++            AIExtensionsContainerDesktop.Default.RegisterChatClient(_models.CreateFixIssuesClient());
+             _behaviors.Attach<ReportDesignTroubleshooterBehavior>(mdiController);
+         }
+ 
+@@ -111,13 +105,13 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
+         aiGroup.ItemLinks.Add(modifyItem);
+ 
+         var modelCombo = new DevExpress.XtraEditors.Repository.RepositoryItemComboBox();
+-        modelCombo.Items.AddRange(new[] { "gpt-6-luna", "gpt-6.2-sol", "gpt-5.4-mini", "gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.2" });
++        modelCombo.Items.AddRange(_models.Available);
+         ribbon.Manager.RepositoryItems.Add(modelCombo);
+         _modelItem = new BarEditItem(ribbon.Manager)
+         {
+             Caption = "Model",
+             Edit = modelCombo,
+-            EditValue = _defaultGenerateModel,
++            EditValue = _models.Default,
+             EditWidth = 120,
+         };
+         aiGroup.ItemLinks.Add(_modelItem);
+@@ -187,7 +181,7 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
+     private async Task<XtraReport?> RunSpecPipelineAsync(string title, string systemPrompt,
+         string userPrompt, string promptToEmbed)
+     {
+-        var model = _modelItem?.EditValue as string is { Length: > 0 } m ? m : _defaultGenerateModel;
++        var model = _modelItem?.EditValue as string is { Length: > 0 } m ? m : _models.Default;
+ 
+         using var statusForm = new Form
+         {
+@@ -206,7 +200,7 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
+ 
+         try
+         {
+-            var chatClient = CreateChatClient(model);
++            var chatClient = _models.CreateChatClient(model);
+ 
+             var result = await SpecPipeline.RollBestAsync(chatClient, _schemaService.Schema,
+                 systemPrompt, userPrompt, promptToEmbed,
+@@ -245,9 +239,6 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
+         }
+     }
+ 
+-    private IChatClient CreateChatClient(string model) =>
+-        new TornadoApi([new ProviderAuthentication(LLmProviders.OpenAi, _apiKey)]).AsChatClient(model);
+-
+     private string? PromptForText(string title, string caption)
+     {
+         using var dialog = new Form
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/Program.cs b/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/Program.cs
+index f1a002a..8d297de 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/Program.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/Program.cs
+@@ -19,16 +19,15 @@ static class Program
+             .AddJsonFile("appsettings.Development.json", optional: true, reloadOnChange: false)
+             .Build();
+ 
+-        // API key for the own AI pipeline (LLMTornado — any provider/model).
+-        var apiKey = configuration["OpenAI:ApiKey"];
+-
+-        if (string.IsNullOrWhiteSpace(apiKey))
++        // Keys and default model for the own AI pipeline (LLMTornado — any provider/model).
++        AIModels models;
++        try
++        {
++            models = new AIModels(configuration["Anthropic:ApiKey"], configuration["OpenAI:ApiKey"], configuration["AI:GenerateModel"]);
++        }
++        catch (InvalidOperationException ex)
+         {
+-            MessageBox.Show(
+-                "OpenAI API key is not configured.\n\nSet the \"OpenAI:ApiKey\" value in appsettings.Development.json.",
+-                "Configuration Error",
+-                MessageBoxButtons.OK,
+-                MessageBoxIcon.Error);
++            MessageBox.Show(ex.Message, "Configuration Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+             return;
+         }
+ 
+@@ -56,7 +55,6 @@ static class Program
+                 ["XafAIReportDesigner"] = xpoConnectionString
+             });
+ 
+-        Application.Run(new AIReportDesignerForm(connectionString, schemaService, apiKey,
+-            configuration["OpenAI:GenerateModel"] ?? "gpt-6-luna"));
++        Application.Run(new AIReportDesignerForm(connectionString, schemaService, models));
+     }
+ }
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/XafAIReportDesigner.ReportDesigner.csproj b/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/XafAIReportDesigner.ReportDesigner.csproj
+index 072c0b7..c148569 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/XafAIReportDesigner.ReportDesigner.csproj
++++ b/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/XafAIReportDesigner.ReportDesigner.csproj
+@@ -11,8 +11,6 @@
+   <ItemGroup>
+     <PackageReference Include="DevExpress.Win.Design" Version="26.2.3" />
+     <PackageReference Include="DevExpress.AIIntegration.WinForms.Reporting" Version="26.2.3" />
+-    <PackageReference Include="LlmTornado" Version="*" />
+-    <PackageReference Include="LlmTornado.Microsoft.Extensions.AI" Version="*" />
+     <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="10.*" />
+   </ItemGroup>
+ 
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/appsettings.json b/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/appsettings.json
+index ed6cd78..02cbce9 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/appsettings.json
++++ b/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/appsettings.json
+@@ -1,7 +1,12 @@
+ {
++  "AI": {
++    "GenerateModel": "claude-opus-5-5"
++  },
++  "Anthropic": {
++    "ApiKey": ""
++  },
+   "OpenAI": {
+-    "ApiKey": "",
+-    "GenerateModel": "gpt-6-luna"
++    "ApiKey": ""
+   },
+   "Database": {
+     "ConnectionString": "Host=localhost;Port=5432;Database=xafaireportdesigner;Username=xaf;Password=xaf123",
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Web/Components/Layout/MainLayout.razor b/XafAIReportDesigner/XafAIReportDesigner.Web/Components/Layout/MainLayout.razor
+index 1289f66..e06fbc7 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Web/Components/Layout/MainLayout.razor
++++ b/XafAIReportDesigner/XafAIReportDesigner.Web/Components/Layout/MainLayout.razor
+@@ -1,5 +1,5 @@
+ @inherits LayoutComponentBase
+-@inject AIReportService Ai
++@inject AIModels Models
+ @inject UiState Ui
+ 
+ <div class="topbar">
+@@ -7,7 +7,7 @@
+     <span class="spacer"></span>
+     <span class="model">
+         <span>Model</span>
+-        <DxComboBox Data="@AIReportService.KnownModels" @bind-Value="@Ui.Model" InputId="model" />
++        <DxComboBox Data="@Models.Available" @bind-Value="@Ui.Model" InputId="model" />
+     </span>
+ </div>
+ 
+@@ -16,6 +16,6 @@
+ @code {
+     protected override void OnInitialized()
+     {
+-        if (string.IsNullOrEmpty(Ui.Model)) Ui.Model = Ai.DefaultModel;
++        if (string.IsNullOrEmpty(Ui.Model)) Ui.Model = Models.Default;
+     }
+ }
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Web/Program.cs b/XafAIReportDesigner/XafAIReportDesigner.Web/Program.cs
+index b0d0462..3e26031 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Web/Program.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Web/Program.cs
+@@ -37,19 +37,17 @@ builder.Services.AddScoped<DevExpress.DataAccess.Web.IConnectionProviderFactory,
+ 
+ builder.Services.AddSingleton(new ReflectionSchemaDiscoveryService(
+     typeof(XafAIReportDesigner.Module.Attributes.AIVisibleAttribute).Assembly));
++var models = new AIModels(builder.Configuration["Anthropic:ApiKey"], builder.Configuration["OpenAI:ApiKey"], builder.Configuration["AI:GenerateModel"]);
++builder.Services.AddSingleton(models);
+ builder.Services.AddSingleton(sp => new AIReportService(
+     sp.GetRequiredService<ReflectionSchemaDiscoveryService>(),
+-    connectionString,
+-    builder.Configuration["OpenAI:ApiKey"] ?? throw new InvalidOperationException(
+-        "OpenAI:ApiKey is not configured (appsettings.Development.json)."),
+-    builder.Configuration["OpenAI:GenerateModel"] ?? "gpt-6-luna"));
++    connectionString, models));
+ builder.Services.AddSingleton(sp => new ReportDataV2Store(connectionString));
+ builder.Services.AddScoped<UiState>(); // per-circuit: the model picked in the top bar
+ 
+ // "Fix Issues with AI" in the designer's error list (RPT-021). The user approves every change.
+-// It sends the error, field names and expressions, no rows. It calls tools, which gpt-6 models
+-// refuse on the Chat Completions API that LLMTornado uses here, so it has its own fixed model (RPT-025).
+-builder.Services.AddScoped<IChatClient>(sp => sp.GetRequiredService<AIReportService>().CreateChatClient("gpt-5.4-mini"));
++// It sends the error, field names and expressions, no rows.
++builder.Services.AddScoped<IChatClient>(_ => models.CreateFixIssuesClient());
+ builder.Services.AddDevExpressAI(ai => ai.AddWebReportingAIIntegration(r => r.AddReportDesignTroubleshooter()));
+ 
+ var app = builder.Build();
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Web/Services/AIReportService.cs b/XafAIReportDesigner/XafAIReportDesigner.Web/Services/AIReportService.cs
+index e99613f..b29b65c 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Web/Services/AIReportService.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Web/Services/AIReportService.cs
+@@ -1,9 +1,5 @@
+ using DevExpress.DataAccess.ConnectionParameters;
+ using DevExpress.XtraReports.UI;
+-using LlmTornado;
+-using LlmTornado.Code;
+-using LlmTornado.Microsoft.Extensions.AI;
+-using Microsoft.Extensions.AI;
+ using Npgsql;
+ using XafAIReportDesigner.Module.Services;
+ 
+@@ -15,13 +11,10 @@ public record AIReportResult(bool Success, string Message, IReadOnlyList<string>
+ 
+ /// <summary>Web front for the own pipeline: generate/modify a report and save it to ReportDataV2.</summary>
+ public sealed class AIReportService(
+-    ReflectionSchemaDiscoveryService schemaService, string connectionString, string apiKey, string defaultModel)
++    ReflectionSchemaDiscoveryService schemaService, string connectionString, AIModels models)
+ {
+     private const string AppConnectionName = "XafAIReportDesigner";
+ 
+-    public string DefaultModel => defaultModel;
+-    public static readonly string[] KnownModels = ["gpt-6-luna", "gpt-6.2-sol", "gpt-5.4-mini", "gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.2"];
+-
+     public async Task<AIReportResult> GenerateAsync(string prompt, string model, string reportName,
+         ReportDataV2Store store, Action<string>? setStatus = null)
+     {
+@@ -74,13 +67,10 @@ public sealed class AIReportService(
+         return note != null && result.Success ? result with { Message = note } : result;
+     }
+ 
+-    public IChatClient CreateChatClient(string model) =>
+-        new TornadoApi([new ProviderAuthentication(LLmProviders.OpenAi, apiKey)]).AsChatClient(model);
+-
+     private async Task<AIReportResult> RunAsync(string systemPrompt, string userPrompt, string promptToEmbed,
+         string model, Func<XtraReport, string> persist, Action<string>? setStatus)
+     {
+-        var chatClient = CreateChatClient(model);
++        var chatClient = models.CreateChatClient(model);
+ 
+         var b = new NpgsqlConnectionStringBuilder(connectionString);
+         var result = await SpecPipeline.RollBestAsync(chatClient, schemaService.Schema,
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Web/XafAIReportDesigner.Web.csproj b/XafAIReportDesigner/XafAIReportDesigner.Web/XafAIReportDesigner.Web.csproj
+index 93ada97..f8d1415 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Web/XafAIReportDesigner.Web.csproj
++++ b/XafAIReportDesigner/XafAIReportDesigner.Web/XafAIReportDesigner.Web.csproj
+@@ -11,8 +11,6 @@
+     <PackageReference Include="DevExpress.Blazor.Reporting.JSBasedControls" Version="26.2.3" />
+     <PackageReference Include="DevExpress.AspNetCore.Reporting" Version="26.2.3" />
+     <PackageReference Include="DevExpress.AIIntegration.AspNetCore.Reporting" Version="26.2.3" />
+-    <PackageReference Include="LlmTornado" Version="*" />
+-    <PackageReference Include="LlmTornado.Microsoft.Extensions.AI" Version="*" />
+   </ItemGroup>
+ 
+   <ItemGroup>
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Web/appsettings.json b/XafAIReportDesigner/XafAIReportDesigner.Web/appsettings.json
+index edf35b3..d2619e2 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Web/appsettings.json
++++ b/XafAIReportDesigner/XafAIReportDesigner.Web/appsettings.json
+@@ -6,9 +6,14 @@
+     }
+   },
+   "AllowedHosts": "*",
++  "AI": {
++    "GenerateModel": "claude-opus-5-5"
++  },
++  "Anthropic": {
++    "ApiKey": ""
++  },
+   "OpenAI": {
+-    "ApiKey": "",
+-    "GenerateModel": "gpt-6-luna"
++    "ApiKey": ""
+   },
+   "Database": {
+     "ConnectionString": "Host=localhost;Port=5432;Database=xafaireportdesigner;Username=xaf;Password=xaf123",
+diff --git a/poc/generate-poc.cs b/poc/generate-poc.cs
+index af1d745..ba7f173 100644
+--- a/poc/generate-poc.cs
++++ b/poc/generate-poc.cs
+@@ -1,5 +1,3 @@
+-#:package LlmTornado@*
+-#:package LlmTornado.Microsoft.Extensions.AI@*
+ #:package Npgsql@10.0.4
+ #:package DevExpress.Reporting.Core@26.2.3
+ #:project ../XafAIReportDesigner/XafAIReportDesigner.Module/XafAIReportDesigner.Module.csproj
+@@ -14,21 +12,19 @@
+ using System.Diagnostics;
+ using System.Text.Json;
+ using DevExpress.DataAccess.ConnectionParameters;
+-using LlmTornado;
+-using LlmTornado.Code;
+-using LlmTornado.Microsoft.Extensions.AI;
+ using Microsoft.Extensions.AI;
+ using Npgsql;
+ using XafAIReportDesigner.Module.Services;
+ 
+ var scratch = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "generate-poc")).FullName;
+ var connString = "Host=localhost;Port=5432;Database=xafaireportdesigner;Username=xaf;Password=xaf123";
+-var model = Environment.GetEnvironmentVariable("MODEL_OVERRIDE") ?? "gpt-6-luna";
+ var reportName = Environment.GetEnvironmentVariable("REPORT_NAME") ?? "PoC-Invoice";
+ 
+ var config = JsonDocument.Parse(File.ReadAllText(
+     @"C:\projects\XafAIReportDesigner\XafAIReportDesigner\XafAIReportDesigner.ReportDesigner\appsettings.Development.json"));
+-var apiKey = config.RootElement.GetProperty("OpenAI").GetProperty("ApiKey").GetString()!;
++string? Key(string provider) => config.RootElement.TryGetProperty(provider, out var p) ? p.GetProperty("ApiKey").GetString() : null;
++var models = new AIModels(Key("Anthropic"), Key("OpenAI"), Environment.GetEnvironmentVariable("MODEL_OVERRIDE"));
++var model = models.Default;
+ 
+ var schemaService = new ReflectionSchemaDiscoveryService(
+     typeof(XafAIReportDesigner.Module.Attributes.AIVisibleAttribute).Assembly);
+@@ -42,11 +38,7 @@ var userPrompt =
+     "At the bottom of each invoice: subtotal, 21% VAT, and grand total.";
+ 
+ var stopwatch = Stopwatch.StartNew();
+-var api = new TornadoApi(new List<ProviderAuthentication>
+-{
+-    new ProviderAuthentication(LLmProviders.OpenAi, apiKey),
+-});
+-IChatClient chatClient = api.AsChatClient(model);
++var chatClient = models.CreateChatClient(model);
+ 
+ Console.WriteLine($"[1] Model: {model} (via LLMTornado). Requesting spec…");
+ var systemPrompt = ReportSpecTranslator.BuildSystemPrompt(schemaText);
+diff --git a/poc/prompt-check.cs b/poc/prompt-check.cs
+index 5ff3404..b5cdd34 100644
+--- a/poc/prompt-check.cs
++++ b/poc/prompt-check.cs
+@@ -1,23 +1,19 @@
+-#:package LlmTornado@*
+-#:package LlmTornado.Microsoft.Extensions.AI@*
+ #:project ../XafAIReportDesigner/XafAIReportDesigner.Module/XafAIReportDesigner.Module.csproj
+ #:property PublishAot=false
+ // Which rows does the model give a total to? Prompts that differ from the examples in the system
+ // prompt. Run it after ANY change to that text: an unrelated line once moved 12 of 15 invoice
+-// totals to the orders. Costs OpenAI credit; needs the xaf-postgres container.
++// totals to the orders. Costs API credit; needs the xaf-postgres container.
+ // Run from the repo root:  dotnet run poc/prompt-check.cs -- <runs per prompt> [model]
+ using System.Text.Json;
+ using DevExpress.DataAccess.ConnectionParameters;
+-using LlmTornado;
+-using LlmTornado.Code;
+-using LlmTornado.Microsoft.Extensions.AI;
+ using XafAIReportDesigner.Module.Services;
+ 
+ var service = new ReflectionSchemaDiscoveryService(typeof(XafAIReportDesigner.Module.Attributes.AIVisibleAttribute).Assembly);
+ var system = ReportSpecTranslator.BuildSystemPrompt(service.GenerateDataSourceSchema() + "\n" + SchemaSqlDataSourceFactory.DescribeDataMembers(service.Schema));
+-var key = JsonDocument.Parse(File.ReadAllText("XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/appsettings.Development.json"))
+-    .RootElement.GetProperty("OpenAI").GetProperty("ApiKey").GetString()!;
+-var client = new TornadoApi([new ProviderAuthentication(LLmProviders.OpenAi, key)]).AsChatClient(args.Length > 1 ? args[1] : "gpt-6-luna");
++var config = JsonDocument.Parse(File.ReadAllText("XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/appsettings.Development.json")).RootElement;
++string? Key(string provider) => config.TryGetProperty(provider, out var p) ? p.GetProperty("ApiKey").GetString() : null;
++var models = new AIModels(Key("Anthropic"), Key("OpenAI"), args.Length > 1 ? args[1] : null);
++var client = models.CreateChatClient(models.Default);
+ var parameters = new PostgreSqlConnectionParameters("localhost", 5432, "xafaireportdesigner", "xaf", "xaf123");
+ (string Prompt, string Owner)[] cases =
+ [
+diff --git a/poc/set-anthropic-key.ps1 b/poc/set-anthropic-key.ps1
+index ed4b20d..1d4ef38 100644
+--- a/poc/set-anthropic-key.ps1
++++ b/poc/set-anthropic-key.ps1
+@@ -1,17 +1,19 @@
+ # Asks for an Anthropic API key and stores it as Anthropic:ApiKey in the git-ignored
+-# appsettings.Development.json of the ReportDesigner project, where poc/dx-benchmark.cs reads it.
+-$file = Join-Path $PSScriptRoot '..\XafAIReportDesigner\XafAIReportDesigner.ReportDesigner\appsettings.Development.json'
+-$file = (Resolve-Path $file).Path
+-$text = [IO.File]::ReadAllText($file)
++# appsettings.Development.json of both hosts. A host without that file is skipped.
++$files = 'ReportDesigner', 'Web' | ForEach-Object { Join-Path $PSScriptRoot "..\XafAIReportDesigner\XafAIReportDesigner.$_\appsettings.Development.json" } |
++    Where-Object { Test-Path $_ } | ForEach-Object { (Resolve-Path $_).Path }
++if (-not $files) { Write-Host 'No appsettings.Development.json found. Create it first, see README.md.'; exit 1 }
+ $secure = Read-Host 'Anthropic API key (input is hidden)' -AsSecureString
+ $key = (New-Object Net.NetworkCredential('', $secure)).Password.Trim()
+ if ($key -notmatch '^sk-ant-[A-Za-z0-9_-]+$') { Write-Host 'That is not an Anthropic key (sk-ant-...). Nothing changed.'; exit 1 }
+ 
+ $pattern = '("Anthropic"\s*:\s*\{\s*"ApiKey"\s*:\s*")[^"]*(")'
+-if ($text -match $pattern) { $text = [regex]::Replace($text, $pattern, ('${1}' + $key + '${2}')) }
+-else { $text = ([regex]'\{').Replace($text, "{`r`n  `"Anthropic`": {`r`n    `"ApiKey`": `"$key`"`r`n  },", 1) }
++foreach ($file in $files) {
++    $text = [IO.File]::ReadAllText($file)
++    if ($text -match $pattern) { $text = [regex]::Replace($text, $pattern, ('${1}' + $key + '${2}')) }
++    else { $text = ([regex]'\{').Replace($text, "{`r`n  `"Anthropic`": {`r`n    `"ApiKey`": `"$key`"`r`n  },", 1) }
+ 
+-$check = $text | ConvertFrom-Json
+-if ($check.Anthropic.ApiKey -ne $key -or -not $check.OpenAI.ApiKey) { Write-Host 'The result would not be valid. Nothing changed.'; exit 1 }
+-[IO.File]::WriteAllText($file, $text)
+-Write-Host "Saved in $file"
++    if (($text | ConvertFrom-Json).Anthropic.ApiKey -ne $key) { Write-Host "The result would not be valid. Not changed: $file"; continue }
++    [IO.File]::WriteAllText($file, $text)
++    Write-Host "Saved in $file"
++}
+diff --git a/poc/translator-check.cs b/poc/translator-check.cs
+index 7b2621f..ff6721d 100644
+--- a/poc/translator-check.cs
++++ b/poc/translator-check.cs
+@@ -100,6 +100,23 @@ Assert(!ReportSpecTranslator.HasManualEdits(reloaded), "reverting the filter cle
+ reloaded.Bands.OfType<DetailBand>().First().Controls.Add(new XRPictureBox { Name = "logo", WidthF = 50, HeightF = 50 });
+ Assert(ReportSpecTranslator.HasManualEdits(reloaded), "added control is detected as a manual edit", []);
+ Assert(!ReportSpecTranslator.HasManualEdits(flatReport), "report without fingerprint (pre-RPT-015) reports no edits", []);
++// RPT-026: five fields per order make the order band taller than 100, and that height is not saved.
++var tallSpec = ReportSpecTranslator.ParseSpec("""
++    {"masterView":"Customers","levels":[
++      {"relation":"CustomersOrders","headerFields":[{"expression":"[OrderDate]"},{"expression":"[ShippedDate]"},{"expression":"[ShipCity]"},{"expression":"[ShipCountry]"},{"expression":"[Freight]"}]},
++      {"relation":"OrdersOrderItems","columns":[{"expression":"[Quantity]","header":"Quantity"}]}]}
++    """)!;
++var tallReport = ReportSpecTranslator.BuildReport(tallSpec, schema, "X", conn);
++Assert(tallReport.Bands.OfType<DetailReportBand>().Single().HeightF > 100, "the test report has a tall order band", []);
++ReportSpecTranslator.AttachSpec(tallReport, "{}", "p");
++using (var ms = new MemoryStream())
++{
++    tallReport.SaveLayoutToXml(ms);
++    ms.Position = 0;
++    var again = new XtraReport();
++    again.LoadLayoutFromXml(ms);
++    Assert(!ReportSpecTranslator.HasManualEdits(again), "a tall detail report band is not an edit after save/load", []);
++}
+ 
+ // 6. RPT-023: a column behind a one-to-many relation gets its own level; the validator reports what is left.
+ var oneLevel = new ReportSpec("One", "Invoices", true, [new FieldSpec("[InvoicesOrders].[OrdersCustomers].[CompanyName]", null, null)],

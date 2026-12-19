@@ -100,6 +100,23 @@ Assert(!ReportSpecTranslator.HasManualEdits(reloaded), "reverting the filter cle
 reloaded.Bands.OfType<DetailBand>().First().Controls.Add(new XRPictureBox { Name = "logo", WidthF = 50, HeightF = 50 });
 Assert(ReportSpecTranslator.HasManualEdits(reloaded), "added control is detected as a manual edit", []);
 Assert(!ReportSpecTranslator.HasManualEdits(flatReport), "report without fingerprint (pre-RPT-015) reports no edits", []);
+// RPT-026: five fields per order make the order band taller than 100, and that height is not saved.
+var tallSpec = ReportSpecTranslator.ParseSpec("""
+    {"masterView":"Customers","levels":[
+      {"relation":"CustomersOrders","headerFields":[{"expression":"[OrderDate]"},{"expression":"[ShippedDate]"},{"expression":"[ShipCity]"},{"expression":"[ShipCountry]"},{"expression":"[Freight]"}]},
+      {"relation":"OrdersOrderItems","columns":[{"expression":"[Quantity]","header":"Quantity"}]}]}
+    """)!;
+var tallReport = ReportSpecTranslator.BuildReport(tallSpec, schema, "X", conn);
+Assert(tallReport.Bands.OfType<DetailReportBand>().Single().HeightF > 100, "the test report has a tall order band", []);
+ReportSpecTranslator.AttachSpec(tallReport, "{}", "p");
+using (var ms = new MemoryStream())
+{
+    tallReport.SaveLayoutToXml(ms);
+    ms.Position = 0;
+    var again = new XtraReport();
+    again.LoadLayoutFromXml(ms);
+    Assert(!ReportSpecTranslator.HasManualEdits(again), "a tall detail report band is not an edit after save/load", []);
+}
 
 // 6. RPT-023: a column behind a one-to-many relation gets its own level; the validator reports what is left.
 var oneLevel = new ReportSpec("One", "Invoices", true, [new FieldSpec("[InvoicesOrders].[OrdersCustomers].[CompanyName]", null, null)],

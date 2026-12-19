@@ -1,12 +1,14 @@
 #:package DevExpress.AIIntegration.Reporting.Common@26.2.3
 #:package Microsoft.Extensions.AI.OpenAI@11.0.1
+#:package Anthropic@13.23.0
 #:package Npgsql@10.0.4
 #:project ../XafAIReportDesigner/XafAIReportDesigner.Module/XafAIReportDesigner.Module.csproj
 #:property PublishAot=false
 #:property NoWarn=$(NoWarn);OPENAI001
 
 // RPT-020: DevExpress prompt-to-report against our own pipeline. Same prompt, schema, database,
-// model, chat client and temperature. Costs OpenAI credit; needs the xaf-postgres container.
+// model, chat client and temperature. Costs OpenAI or Anthropic credit; needs the xaf-postgres container.
+// A claude-* model needs Anthropic:ApiKey in the settings file below (poc/set-anthropic-key.ps1 adds it).
 // Run:  dotnet run poc/dx-benchmark.cs -- <model> <ours|dx> <invoice|customers> <runs> <output folder>
 // Check the saved reports of a folder again, without a model:  dotnet run poc/dx-benchmark.cs -- recheck <folder>
 
@@ -46,7 +48,7 @@ var prompt = scenario == "invoice" ? InvoicePrompt : CustomersPrompt;
 
 var config = JsonDocument.Parse(File.ReadAllText(
     @"C:\Projects\XafAIReportDesigner\XafAIReportDesigner\XafAIReportDesigner.ReportDesigner\appsettings.Development.json"));
-var apiKey = config.RootElement.GetProperty("OpenAI").GetProperty("ApiKey").GetString()!;
+var apiKey = config.RootElement.GetProperty(model.StartsWith("claude-") ? "Anthropic" : "OpenAI").GetProperty("ApiKey").GetString()!;
 var parameters = new PostgreSqlConnectionParameters("localhost", 5432, "xafaireportdesigner", "xaf", "xaf123");
 var schemaService = new ReflectionSchemaDiscoveryService(
     typeof(XafAIReportDesigner.Module.Attributes.AIVisibleAttribute).Assembly);
@@ -85,10 +87,13 @@ expected = LoadExpected();
 for (int run = 1; run <= runs; run++)
 {
     // gpt-6 refuses tool calls, which DevExpress needs, on the Chat Completions API.
-    using var openAi = model.StartsWith("gpt-6")
-        ? new OpenAI.Responses.ResponsesClient(apiKey).AsIChatClient(model)
-        : new OpenAI.Chat.ChatClient(model, apiKey).AsIChatClient();
-    using var client = new MeteredClient(openAi);
+    // The Anthropic adapter drops the temperature below: Claude accepts none and always samples at 1.
+    using var provider = model.StartsWith("claude-")
+        ? new Anthropic.AnthropicClient { ApiKey = apiKey }.AsIChatClient(model, 32000)
+        : model.StartsWith("gpt-6")
+            ? new OpenAI.Responses.ResponsesClient(apiKey).AsIChatClient(model)
+            : new OpenAI.Chat.ChatClient(model, apiKey).AsIChatClient();
+    using var client = new MeteredClient(provider, model.StartsWith("claude-"));
     var name = $"{model}-{pipeline}-{scenario}-{run}";
     var watch = Stopwatch.StartNew();
     XtraReport? report = null;
@@ -236,7 +241,7 @@ static string Flatten(Exception ex)
 record Expected(List<string> Masters, List<(string Product, decimal Amount)> Lines, List<decimal> Totals);
 
 // Counts calls and tokens, and sets the temperature both pipelines run at.
-class MeteredClient(IChatClient inner) : DelegatingChatClient(inner)
+class MeteredClient(IChatClient inner, bool claude) : DelegatingChatClient(inner)
 {
     public int Calls;
     public long Input, Output;
@@ -260,10 +265,16 @@ class MeteredClient(IChatClient inner) : DelegatingChatClient(inner)
         }
     }
 
-    static ChatOptions WithTemperature(ChatOptions? options)
+    ChatOptions WithTemperature(ChatOptions? options)
     {
         var copy = options?.Clone() ?? new ChatOptions();
         copy.Temperature = 1f;
+        // DevExpress forces tool calls. Claude Opus 5.5 answers that with a 400, so it gets an instruction instead.
+        if (claude && copy.ToolMode is RequiredChatToolMode required)
+        {
+            copy.ToolMode = ChatToolMode.Auto;
+            copy.Instructions += $"\n\nYour next reply must be a call to {required.RequiredFunctionName ?? "one of the tools"}, not text.";
+        }
         return copy;
     }
 

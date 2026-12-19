@@ -1,0 +1,385 @@
+diff --git a/CLAUDE.md b/CLAUDE.md
+index 3700e51..7968066 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -73,7 +73,7 @@ There is no formal test suite.
+ 
+ ### Hard-won constraints (verified, do not regress)
+ 
+-- The own pipeline has no model restriction (default gpt-5.4-mini, `OpenAI:GenerateModel`).
++- The own pipeline has no model restriction (default gpt-6-luna, `OpenAI:GenerateModel`).
+   Historical: the removed DX CTP workflow ran ONLY on gpt-5.2 at Temperature 1 — if the DX AI
+   integration is ever revisited, start from the DONE.md recipes, not from scratch.
+ - ANY edit of `SpecInstructions` can shift unrelated output: one reworded comment moved 12 of 15
+@@ -82,7 +82,8 @@ There is no formal test suite.
+ - `SpecPipeline` stores the result schema in the layout (`RebuildResultSchema`). Without it the
+   designers flag every correct binding, and "Fix Issues with AI" works on those (RPT-021).
+ - "Fix Issues with AI" calls tools; gpt-6 models refuse those on Chat Completions, which LLMTornado
+-  uses here. Our own pipeline uses no tools.
++  uses here. So both hosts pin it to gpt-5.4-mini, apart from the default model (RPT-025). Our own
++  pipeline uses no tools.
+ - The web designer adds empty margin bands on every save; `LayoutFingerprint` skips them.
+ - Repair-style requests (`PromptToReportRequest` with an existing report) regenerate broadly AND
+   mutate the passed instance — use fresh-roll + keep-best instead.
+@@ -109,7 +110,7 @@ Create `appsettings.Development.json` in the ReportDesigner project:
+ {
+   "OpenAI": {
+     "ApiKey": "sk-...",
+-    "GenerateModel": "gpt-5.4-mini"
++    "GenerateModel": "gpt-6-luna"
+   },
+   "Database": {
+     "ConnectionString": "Host=localhost;Port=5432;Database=xafaireportdesigner;Username=xaf;Password=xaf123",
+diff --git a/DOCS/RPT-020-benchmark.md b/DOCS/RPT-020-benchmark.md
+index 41291c8..972d245 100644
+--- a/DOCS/RPT-020-benchmark.md
++++ b/DOCS/RPT-020-benchmark.md
+@@ -2,6 +2,8 @@
+ 
+ **Conclusion: keep our own pipeline.** It is about 20 times faster on the same model, uses about 35 times fewer tokens, and is the only one that delivered a correct invoice report. DevExpress needed gpt-6.3-astra to get the amounts right. What DevExpress does better is the look: with gpt-6.3-astra its invoice is the nicer document.
+ 
++**Update, RPT-025:** with newer models we still keep our own pipeline, but the gap in correctness closes at the top. With Claude Opus 5.5 DevExpress also delivered correct invoices, after a workaround. See "The same test with newer models".
++
+ Measured on 2026-12-18 and 19 with `poc/dx-benchmark.cs`: DevExpress 26.2.3, temperature 1, and the same prompt, schema, database and model for both pipelines. "Correct" means every item row, line total and total in the PDF matches the database, and every invoice or customer starts on its own page.
+ 
+ | Pipeline | Model | Report | Seconds | Tokens | Correct |
+@@ -21,6 +23,45 @@ Measured on 2026-12-18 and 19 with `poc/dx-benchmark.cs`: DevExpress 26.2.3, tem
+ 
+ The one wrong report printed product ids instead of names and came with a warning.
+ 
++## The same test with newer models (RPT-025)
++
++**We keep our own pipeline.** It was right in all 80 runs, with every model, in 3 to 10 seconds. DevExpress got the invoice right only with Claude Opus 5.5: in about 215 seconds and for about $1.80 per report, against 7 seconds and $0.04 for ours on the same model. Measured on 2026-12-19 with the same script, prompts and database.
++
++| Pipeline | Model | Report | Seconds | Tokens | Correct |
++|---|---|---|---|---|---|
++| Ours | gpt-6.2-sol | invoice | 7-8 | about 3,300 | 10 of 10 |
++| Ours | gpt-6.2-sol | customers | about 6 | about 3,100 | 10 of 10 |
++| Ours | gpt-6.1-terra | invoice | 8-10 | about 3,400 | 10 of 10 |
++| Ours | gpt-6.1-terra | customers | 6-7 | about 3,200 | 10 of 10 |
++| Ours | gpt-6-luna | invoice | 5-7 | 3,800-4,200 | 10 of 10 |
++| Ours | gpt-6-luna | customers | 3-4 | about 3,400 | 10 of 10 |
++| Ours | claude-opus-5-5 | invoice | 7-8 | about 5,500 | 10 of 10 |
++| Ours | claude-opus-5-5 | customers | about 4 | about 5,000 | 10 of 10 |
++| DevExpress | gpt-6.2-sol | invoice | 126-146 | 87,000-101,000 | 0 of 3: no invoice totals, two invoices per page |
++| DevExpress | gpt-6.2-sol | customers | 110-121 | 82,000-94,000 | 3 of 3 |
++| DevExpress | gpt-6.1-terra | invoice | 19-164 | 10,000-121,000 | 0 of 3: two gave no report, one has no invoice totals |
++| DevExpress | gpt-6.1-terra | customers | 124-152 | 78,000-91,000 | 2 of 3: the other run stopped at the 12-minute limit, after three calls |
++| DevExpress | gpt-6-luna | invoice | 101-160 | 167,000-285,000 | 0 of 3: the invoice totals are wrong ($0.00 in the one read by eye) |
++| DevExpress | gpt-6-luna | customers | 91-136 | 158,000-354,000 | 2 of 3: the other has all amounts right, but 21 pages instead of 20 |
++| DevExpress | claude-opus-5-5, as shipped | both | 11-16 | about 15,500 | 0 of 6: no report |
++| DevExpress | claude-opus-5-5, with a workaround | invoice | 207-225 | 334,000-346,000 | 3 of 3 |
++| DevExpress | claude-opus-5-5, with a workaround | customers | 247 | about 400,000 | 1 of 1 |
++
++The seconds and tokens of gpt-6.1-terra on the customers report leave out the run that stopped. DevExpress now handles the customers report, also with cheaper models.
++
++**The workaround.** DevExpress forces the model to call a tool. Claude Opus 5.5 does not accept that and answers with an error, so DevExpress as shipped gives no report. The benchmark script replaces the forced call with an instruction to call the tool. The apps have no such workaround.
++
++**Read by eye, one Opus invoice of each pipeline.** DevExpress's is the nicer document, with a "Bill to" block and a styled table, but its dates print a time ("1/15/2024 12:00:00 AM"). The test data has invoices with orders of several customers. DevExpress printed only the first customer above all items; ours printed each customer with their own items. The script does not check this: "correct" covers rows, amounts and pages.
++
++Totals at the right level (`poc/prompt-check.cs`, 8 runs of six prompts): 48 of 48 for each of the three gpt-6 models. gpt-5.4-mini had 47 of 48. Claude was not tested here.
++
++### The default model is now gpt-6-luna
++
++It was right in all 20 benchmark runs, is about as fast as gpt-5.4-mini, and costs $0.10 / $0.50 per million input / output tokens instead of $0.75 / $4.50.
++
++- **Modify:** five kinds of change, 8 runs each: the change was made and the rest left alone in 40 of 40 runs, the same as gpt-5.4-mini.
++- **"Fix Issues with AI"** stays on gpt-5.4-mini, fixed in the code of both hosts. It calls tools, which OpenAI refuses for gpt-6 models on the Chat Completions API: with gpt-6.2-sol the web designer showed "Internal Server Error". gpt-6.1-terra and gpt-6-luna accept tool calls there with reasoning effort "none"; gpt-6.2-sol has no such setting.
++
+ ## The risk in our pipeline: totals at the wrong level
+ 
+ The benchmark also showed how much the model depends on the exact text of our system prompt. A new wording of one unrelated line made gpt-5.4-mini print the invoice totals per order in 12 of 15 runs, with no warning. Other prompts already failed before that: on six prompts that resemble no example in the system prompt (`poc/prompt-check.cs`), a total for the main record was right in 1 of 24 runs.
+diff --git a/README.md b/README.md
+index 25bd41e..e3bfad0 100644
+--- a/README.md
++++ b/README.md
+@@ -5,7 +5,7 @@ desktop designer** and a **Blazor web designer** — sharing one engine. Reports
+ and modified from natural-language prompts against a Northwind-style PostgreSQL data model
+ through an **own provider-agnostic AI pipeline** (any model via LLMTornado; ~4s per
+ generation, ~2s per modification) that handles master-detail correctly. DevExpress's own report
+-generation was measured again on 26.2: slower, far more tokens, and no correct invoice report
++generation was measured again on 26.2: slower, far more tokens, and a correct invoice report only with Claude Opus 5.5
+ (`DOCS/RPT-020-benchmark.md`). One DevExpress AI feature is in use: *Fix Issues with AI*.
+ 
+ ## Projects
+@@ -51,10 +51,10 @@ generation was measured again on 26.2: slower, far more tokens, and no correct i
+   names containing `/` or `\` are rejected up front (they double as web designer URLs). Saved
+   layouts store the connection *name only* and credentials are restored on load.
+ - **Fix Issues with AI** — in the designer's error list (Report Design Analyzer), both hosts.
+-  DevExpress's feature, on the default model: it proposes a repair per error, for example a
++  DevExpress's feature, always on gpt-5.4-mini: it proposes a repair per error, for example a
+   misspelled field, and you approve each change. It sends error texts, field names and
+   expressions, no rows. It needs a model that accepts tool calls on the Chat Completions API,
+-  so not gpt-6. An applied fix counts as a hand edit for Modify via AI.
++  which gpt-6 models do not, so the model is fixed in the code. An applied fix counts as a hand edit for Modify via AI.
+ - Full DevExpress Report Designer ribbon UI (WinForms).
+ - **Web designer** — the same pipeline + the browser Report Designer (`DxReportDesigner`).
+   The home page (DevExpress Blazor) lists every report with search, an `AI` badge for
+@@ -70,7 +70,7 @@ generation was measured again on 26.2: slower, far more tokens, and no correct i
+ 
+ - .NET 10.0 SDK
+ - PostgreSQL (a `postgres:17` container works; seed with `seed-postgres.sql`)
+-- OpenAI API key. Any capable model works (default `gpt-5.4-mini`; pick per generation via
++- OpenAI API key. Any capable model works (default `gpt-6-luna`; pick per generation via
+   the ribbon's Model dropdown).
+ - DevExpress 26.2 license
+ 
+@@ -87,7 +87,7 @@ generation was measured again on 26.2: slower, far more tokens, and no correct i
+    {
+      "OpenAI": {
+        "ApiKey": "sk-your-key-here",
+-       "GenerateModel": "gpt-5.4-mini"
++       "GenerateModel": "gpt-6-luna"
+      },
+      "Database": {
+        "ConnectionString": "Host=localhost;Port=5432;Database=xafaireportdesigner;Username=xaf;Password=xaf123",
+@@ -121,8 +121,9 @@ generation was measured again on 26.2: slower, far more tokens, and no correct i
+ - A report can have one filter and one value to choose when it opens ("orders of a country I
+   pick"). Both work on the report's main table only, and an enum shows its number in the pick
+   list. The database applies them to that table; related tables are still loaded whole.
+-- Check the totals of a new report: gpt-5.4-mini can put a total at the wrong level (per order
+-  instead of per invoice; 1 of 48 test runs), and not every such case gives a warning.
++- Check the totals of a new report: a model can put a total at the wrong level (per order
++  instead of per invoice; gpt-5.4-mini in 1 of 48 test runs, gpt-6-luna in 0 of 48), and not
++  every such case gives a warning.
+ - Reports saved before RPT-021 hold no result schema, so the designer's error list shows errors
+   on correct fields. Generate or modify the report again before using *Fix Issues with AI*.
+ - Keep prompts free of data semantics that contradict the schema (e.g. discount formulas) —
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/AIReportDesignerForm.cs b/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/AIReportDesignerForm.cs
+index c1d5f7e..705b347 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/AIReportDesignerForm.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/AIReportDesignerForm.cs
+@@ -69,7 +69,7 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
+             mdiController.AddService(typeof(IConnectionProviderService), connectionService);
+ 
+             // "Fix Issues with AI" in the error list (RPT-021); see the web host's Program.cs.
+-            AIExtensionsContainerDesktop.Default.RegisterChatClient(CreateChatClient(_defaultGenerateModel));
++            AIExtensionsContainerDesktop.Default.RegisterChatClient(CreateChatClient("gpt-5.4-mini"));
+             _behaviors.Attach<ReportDesignTroubleshooterBehavior>(mdiController);
+         }
+ 
+@@ -111,7 +111,7 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
+         aiGroup.ItemLinks.Add(modifyItem);
+ 
+         var modelCombo = new DevExpress.XtraEditors.Repository.RepositoryItemComboBox();
+-        modelCombo.Items.AddRange(new[] { "gpt-5.4-mini", "gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.2" });
++        modelCombo.Items.AddRange(new[] { "gpt-6-luna", "gpt-6.2-sol", "gpt-5.4-mini", "gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.2" });
+         ribbon.Manager.RepositoryItems.Add(modelCombo);
+         _modelItem = new BarEditItem(ribbon.Manager)
+         {
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/Program.cs b/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/Program.cs
+index 9fd96ea..f1a002a 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/Program.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/Program.cs
+@@ -57,6 +57,6 @@ static class Program
+             });
+ 
+         Application.Run(new AIReportDesignerForm(connectionString, schemaService, apiKey,
+-            configuration["OpenAI:GenerateModel"] ?? "gpt-5.4-mini"));
++            configuration["OpenAI:GenerateModel"] ?? "gpt-6-luna"));
+     }
+ }
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/appsettings.json b/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/appsettings.json
+index e08fdae..ed6cd78 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/appsettings.json
++++ b/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/appsettings.json
+@@ -1,7 +1,7 @@
+ {
+   "OpenAI": {
+     "ApiKey": "",
+-    "Model": "gpt-5.2"
++    "GenerateModel": "gpt-6-luna"
+   },
+   "Database": {
+     "ConnectionString": "Host=localhost;Port=5432;Database=xafaireportdesigner;Username=xaf;Password=xaf123",
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Web/Program.cs b/XafAIReportDesigner/XafAIReportDesigner.Web/Program.cs
+index 2df2233..b0d0462 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Web/Program.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Web/Program.cs
+@@ -42,14 +42,14 @@ builder.Services.AddSingleton(sp => new AIReportService(
+     connectionString,
+     builder.Configuration["OpenAI:ApiKey"] ?? throw new InvalidOperationException(
+         "OpenAI:ApiKey is not configured (appsettings.Development.json)."),
+-    builder.Configuration["OpenAI:GenerateModel"] ?? "gpt-5.4-mini"));
++    builder.Configuration["OpenAI:GenerateModel"] ?? "gpt-6-luna"));
+ builder.Services.AddSingleton(sp => new ReportDataV2Store(connectionString));
+ builder.Services.AddScoped<UiState>(); // per-circuit: the model picked in the top bar
+ 
+ // "Fix Issues with AI" in the designer's error list (RPT-021). The user approves every change.
+ // It sends the error, field names and expressions, no rows. It calls tools, which gpt-6 models
+-// refuse on the Chat Completions API that LLMTornado uses here.
+-builder.Services.AddScoped<IChatClient>(sp => sp.GetRequiredService<AIReportService>().CreateChatClient());
++// refuse on the Chat Completions API that LLMTornado uses here, so it has its own fixed model (RPT-025).
++builder.Services.AddScoped<IChatClient>(sp => sp.GetRequiredService<AIReportService>().CreateChatClient("gpt-5.4-mini"));
+ builder.Services.AddDevExpressAI(ai => ai.AddWebReportingAIIntegration(r => r.AddReportDesignTroubleshooter()));
+ 
+ var app = builder.Build();
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Web/Services/AIReportService.cs b/XafAIReportDesigner/XafAIReportDesigner.Web/Services/AIReportService.cs
+index 5511e94..e99613f 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Web/Services/AIReportService.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Web/Services/AIReportService.cs
+@@ -20,7 +20,7 @@ public sealed class AIReportService(
+     private const string AppConnectionName = "XafAIReportDesigner";
+ 
+     public string DefaultModel => defaultModel;
+-    public static readonly string[] KnownModels = ["gpt-5.4-mini", "gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.2"];
++    public static readonly string[] KnownModels = ["gpt-6-luna", "gpt-6.2-sol", "gpt-5.4-mini", "gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.2"];
+ 
+     public async Task<AIReportResult> GenerateAsync(string prompt, string model, string reportName,
+         ReportDataV2Store store, Action<string>? setStatus = null)
+@@ -74,8 +74,8 @@ public sealed class AIReportService(
+         return note != null && result.Success ? result with { Message = note } : result;
+     }
+ 
+-    public IChatClient CreateChatClient(string? model = null) =>
+-        new TornadoApi([new ProviderAuthentication(LLmProviders.OpenAi, apiKey)]).AsChatClient(model ?? defaultModel);
++    public IChatClient CreateChatClient(string model) =>
++        new TornadoApi([new ProviderAuthentication(LLmProviders.OpenAi, apiKey)]).AsChatClient(model);
+ 
+     private async Task<AIReportResult> RunAsync(string systemPrompt, string userPrompt, string promptToEmbed,
+         string model, Func<XtraReport, string> persist, Action<string>? setStatus)
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Web/appsettings.json b/XafAIReportDesigner/XafAIReportDesigner.Web/appsettings.json
+index 6174f2e..edf35b3 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Web/appsettings.json
++++ b/XafAIReportDesigner/XafAIReportDesigner.Web/appsettings.json
+@@ -8,7 +8,7 @@
+   "AllowedHosts": "*",
+   "OpenAI": {
+     "ApiKey": "",
+-    "GenerateModel": "gpt-5.4-mini"
++    "GenerateModel": "gpt-6-luna"
+   },
+   "Database": {
+     "ConnectionString": "Host=localhost;Port=5432;Database=xafaireportdesigner;Username=xaf;Password=xaf123",
+diff --git a/poc/dx-benchmark.cs b/poc/dx-benchmark.cs
+index dfdc247..b914a83 100644
+--- a/poc/dx-benchmark.cs
++++ b/poc/dx-benchmark.cs
+@@ -1,12 +1,14 @@
+ #:package DevExpress.AIIntegration.Reporting.Common@26.2.3
+ #:package Microsoft.Extensions.AI.OpenAI@11.0.1
++#:package Anthropic@13.23.0
+ #:package Npgsql@10.0.4
+ #:project ../XafAIReportDesigner/XafAIReportDesigner.Module/XafAIReportDesigner.Module.csproj
+ #:property PublishAot=false
+ #:property NoWarn=$(NoWarn);OPENAI001
+ 
+ // RPT-020: DevExpress prompt-to-report against our own pipeline. Same prompt, schema, database,
+-// model, chat client and temperature. Costs OpenAI credit; needs the xaf-postgres container.
++// model, chat client and temperature. Costs OpenAI or Anthropic credit; needs the xaf-postgres container.
++// A claude-* model needs Anthropic:ApiKey in the settings file below (poc/set-anthropic-key.ps1 adds it).
+ // Run:  dotnet run poc/dx-benchmark.cs -- <model> <ours|dx> <invoice|customers> <runs> <output folder>
+ // Check the saved reports of a folder again, without a model:  dotnet run poc/dx-benchmark.cs -- recheck <folder>
+ 
+@@ -46,7 +48,7 @@ var prompt = scenario == "invoice" ? InvoicePrompt : CustomersPrompt;
+ 
+ var config = JsonDocument.Parse(File.ReadAllText(
+     @"C:\Projects\XafAIReportDesigner\XafAIReportDesigner\XafAIReportDesigner.ReportDesigner\appsettings.Development.json"));
+-var apiKey = config.RootElement.GetProperty("OpenAI").GetProperty("ApiKey").GetString()!;
++var apiKey = config.RootElement.GetProperty(model.StartsWith("claude-") ? "Anthropic" : "OpenAI").GetProperty("ApiKey").GetString()!;
+ var parameters = new PostgreSqlConnectionParameters("localhost", 5432, "xafaireportdesigner", "xaf", "xaf123");
+ var schemaService = new ReflectionSchemaDiscoveryService(
+     typeof(XafAIReportDesigner.Module.Attributes.AIVisibleAttribute).Assembly);
+@@ -85,10 +87,13 @@ expected = LoadExpected();
+ for (int run = 1; run <= runs; run++)
+ {
+     // gpt-6 refuses tool calls, which DevExpress needs, on the Chat Completions API.
+-    using var openAi = model.StartsWith("gpt-6")
+-        ? new OpenAI.Responses.ResponsesClient(apiKey).AsIChatClient(model)
+-        : new OpenAI.Chat.ChatClient(model, apiKey).AsIChatClient();
+-    using var client = new MeteredClient(openAi);
++    // The Anthropic adapter drops the temperature below: Claude accepts none and always samples at 1.
++    using var provider = model.StartsWith("claude-")
++        ? new Anthropic.AnthropicClient { ApiKey = apiKey }.AsIChatClient(model, 32000)
++        : model.StartsWith("gpt-6")
++            ? new OpenAI.Responses.ResponsesClient(apiKey).AsIChatClient(model)
++            : new OpenAI.Chat.ChatClient(model, apiKey).AsIChatClient();
++    using var client = new MeteredClient(provider, model.StartsWith("claude-"));
+     var name = $"{model}-{pipeline}-{scenario}-{run}";
+     var watch = Stopwatch.StartNew();
+     XtraReport? report = null;
+@@ -236,7 +241,7 @@ static string Flatten(Exception ex)
+ record Expected(List<string> Masters, List<(string Product, decimal Amount)> Lines, List<decimal> Totals);
+ 
+ // Counts calls and tokens, and sets the temperature both pipelines run at.
+-class MeteredClient(IChatClient inner) : DelegatingChatClient(inner)
++class MeteredClient(IChatClient inner, bool claude) : DelegatingChatClient(inner)
+ {
+     public int Calls;
+     public long Input, Output;
+@@ -260,10 +265,16 @@ class MeteredClient(IChatClient inner) : DelegatingChatClient(inner)
+         }
+     }
+ 
+-    static ChatOptions WithTemperature(ChatOptions? options)
++    ChatOptions WithTemperature(ChatOptions? options)
+     {
+         var copy = options?.Clone() ?? new ChatOptions();
+         copy.Temperature = 1f;
++        // DevExpress forces tool calls. Claude Opus 5.5 answers that with a 400, so it gets an instruction instead.
++        if (claude && copy.ToolMode is RequiredChatToolMode required)
++        {
++            copy.ToolMode = ChatToolMode.Auto;
++            copy.Instructions += $"\n\nYour next reply must be a call to {required.RequiredFunctionName ?? "one of the tools"}, not text.";
++        }
+         return copy;
+     }
+ 
+diff --git a/poc/generate-poc.cs b/poc/generate-poc.cs
+index 4d05f08..af1d745 100644
+--- a/poc/generate-poc.cs
++++ b/poc/generate-poc.cs
+@@ -23,7 +23,7 @@ using XafAIReportDesigner.Module.Services;
+ 
+ var scratch = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "generate-poc")).FullName;
+ var connString = "Host=localhost;Port=5432;Database=xafaireportdesigner;Username=xaf;Password=xaf123";
+-var model = Environment.GetEnvironmentVariable("MODEL_OVERRIDE") ?? "gpt-5.4-mini";
++var model = Environment.GetEnvironmentVariable("MODEL_OVERRIDE") ?? "gpt-6-luna";
+ var reportName = Environment.GetEnvironmentVariable("REPORT_NAME") ?? "PoC-Invoice";
+ 
+ var config = JsonDocument.Parse(File.ReadAllText(
+diff --git a/poc/prompt-check.cs b/poc/prompt-check.cs
+index 120d8d4..5ff3404 100644
+--- a/poc/prompt-check.cs
++++ b/poc/prompt-check.cs
+@@ -5,7 +5,7 @@
+ // Which rows does the model give a total to? Prompts that differ from the examples in the system
+ // prompt. Run it after ANY change to that text: an unrelated line once moved 12 of 15 invoice
+ // totals to the orders. Costs OpenAI credit; needs the xaf-postgres container.
+-// Run from the repo root:  dotnet run poc/prompt-check.cs -- <runs per prompt>
++// Run from the repo root:  dotnet run poc/prompt-check.cs -- <runs per prompt> [model]
+ using System.Text.Json;
+ using DevExpress.DataAccess.ConnectionParameters;
+ using LlmTornado;
+@@ -17,7 +17,7 @@ var service = new ReflectionSchemaDiscoveryService(typeof(XafAIReportDesigner.Mo
+ var system = ReportSpecTranslator.BuildSystemPrompt(service.GenerateDataSourceSchema() + "\n" + SchemaSqlDataSourceFactory.DescribeDataMembers(service.Schema));
+ var key = JsonDocument.Parse(File.ReadAllText("XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/appsettings.Development.json"))
+     .RootElement.GetProperty("OpenAI").GetProperty("ApiKey").GetString()!;
+-var client = new TornadoApi([new ProviderAuthentication(LLmProviders.OpenAi, key)]).AsChatClient("gpt-5.4-mini");
++var client = new TornadoApi([new ProviderAuthentication(LLmProviders.OpenAi, key)]).AsChatClient(args.Length > 1 ? args[1] : "gpt-6-luna");
+ var parameters = new PostgreSqlConnectionParameters("localhost", 5432, "xafaireportdesigner", "xaf", "xaf123");
+ (string Prompt, string Owner)[] cases =
+ [
+diff --git a/poc/set-anthropic-key.ps1 b/poc/set-anthropic-key.ps1
+new file mode 100644
+index 0000000..ed4b20d
+--- /dev/null
++++ b/poc/set-anthropic-key.ps1
+@@ -0,0 +1,17 @@
++# Asks for an Anthropic API key and stores it as Anthropic:ApiKey in the git-ignored
++# appsettings.Development.json of the ReportDesigner project, where poc/dx-benchmark.cs reads it.
++$file = Join-Path $PSScriptRoot '..\XafAIReportDesigner\XafAIReportDesigner.ReportDesigner\appsettings.Development.json'
++$file = (Resolve-Path $file).Path
++$text = [IO.File]::ReadAllText($file)
++$secure = Read-Host 'Anthropic API key (input is hidden)' -AsSecureString
++$key = (New-Object Net.NetworkCredential('', $secure)).Password.Trim()
++if ($key -notmatch '^sk-ant-[A-Za-z0-9_-]+$') { Write-Host 'That is not an Anthropic key (sk-ant-...). Nothing changed.'; exit 1 }
++
++$pattern = '("Anthropic"\s*:\s*\{\s*"ApiKey"\s*:\s*")[^"]*(")'
++if ($text -match $pattern) { $text = [regex]::Replace($text, $pattern, ('${1}' + $key + '${2}')) }
++else { $text = ([regex]'\{').Replace($text, "{`r`n  `"Anthropic`": {`r`n    `"ApiKey`": `"$key`"`r`n  },", 1) }
++
++$check = $text | ConvertFrom-Json
++if ($check.Anthropic.ApiKey -ne $key -or -not $check.OpenAI.ApiKey) { Write-Host 'The result would not be valid. Nothing changed.'; exit 1 }
++[IO.File]::WriteAllText($file, $text)
++Write-Host "Saved in $file"

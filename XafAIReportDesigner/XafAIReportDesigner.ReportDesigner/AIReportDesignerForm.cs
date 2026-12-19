@@ -11,10 +11,6 @@ using DevExpress.XtraBars;
 using DevExpress.XtraBars.Ribbon;
 using DevExpress.XtraReports.UI;
 using DevExpress.XtraReports.UserDesigner;
-using LlmTornado;
-using LlmTornado.Code;
-using LlmTornado.Microsoft.Extensions.AI;
-using Microsoft.Extensions.AI;
 using Npgsql;
 using XafAIReportDesigner.Module.Services;
 
@@ -32,19 +28,17 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
     private readonly string _connectionString;
     private readonly ReportDataV2Store _store;
     private readonly ReflectionSchemaDiscoveryService _schemaService;
-    private readonly string _apiKey;
-    private readonly string _defaultGenerateModel;
+    private readonly AIModels _models;
     private readonly BehaviorManager _behaviors = new();
     private BarEditItem? _modelItem;
 
     public AIReportDesignerForm(string connectionString, ReflectionSchemaDiscoveryService schemaService,
-        string apiKey, string defaultGenerateModel)
+        AIModels models)
     {
         _connectionString = connectionString;
         _store = new ReportDataV2Store(connectionString);
         _schemaService = schemaService;
-        _apiKey = apiKey;
-        _defaultGenerateModel = defaultGenerateModel;
+        _models = models;
 
         Text = "AI Report Designer";
         WindowState = FormWindowState.Maximized;
@@ -69,7 +63,7 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
             mdiController.AddService(typeof(IConnectionProviderService), connectionService);
 
             // "Fix Issues with AI" in the error list (RPT-021); see the web host's Program.cs.
-            AIExtensionsContainerDesktop.Default.RegisterChatClient(CreateChatClient(_defaultGenerateModel));
+            AIExtensionsContainerDesktop.Default.RegisterChatClient(_models.CreateFixIssuesClient());
             _behaviors.Attach<ReportDesignTroubleshooterBehavior>(mdiController);
         }
 
@@ -111,13 +105,13 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
         aiGroup.ItemLinks.Add(modifyItem);
 
         var modelCombo = new DevExpress.XtraEditors.Repository.RepositoryItemComboBox();
-        modelCombo.Items.AddRange(new[] { "gpt-5.4-mini", "gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.2" });
+        modelCombo.Items.AddRange(_models.Available);
         ribbon.Manager.RepositoryItems.Add(modelCombo);
         _modelItem = new BarEditItem(ribbon.Manager)
         {
             Caption = "Model",
             Edit = modelCombo,
-            EditValue = _defaultGenerateModel,
+            EditValue = _models.Default,
             EditWidth = 120,
         };
         aiGroup.ItemLinks.Add(_modelItem);
@@ -187,7 +181,7 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
     private async Task<XtraReport?> RunSpecPipelineAsync(string title, string systemPrompt,
         string userPrompt, string promptToEmbed)
     {
-        var model = _modelItem?.EditValue as string is { Length: > 0 } m ? m : _defaultGenerateModel;
+        var model = _modelItem?.EditValue as string is { Length: > 0 } m ? m : _models.Default;
 
         using var statusForm = new Form
         {
@@ -206,7 +200,7 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
 
         try
         {
-            var chatClient = CreateChatClient(model);
+            var chatClient = _models.CreateChatClient(model);
 
             var result = await SpecPipeline.RollBestAsync(chatClient, _schemaService.Schema,
                 systemPrompt, userPrompt, promptToEmbed,
@@ -244,9 +238,6 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
             statusForm.Close();
         }
     }
-
-    private IChatClient CreateChatClient(string model) =>
-        new TornadoApi([new ProviderAuthentication(LLmProviders.OpenAi, _apiKey)]).AsChatClient(model);
 
     private string? PromptForText(string title, string caption)
     {

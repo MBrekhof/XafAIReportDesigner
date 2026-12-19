@@ -1,6 +1,8 @@
 # RPT-020: DevExpress report generation against our pipeline
 
-**Conclusion: keep our own pipeline.** It is about 20 times faster on the same model, uses about 35 times fewer tokens, and is the only one that delivered a correct invoice report. DevExpress needed gpt-6.3-astra to get the amounts right. What DevExpress does better is the look: with gpt-6.3-astra its invoice is the nicer document.
+**Conclusion: keep our own pipeline.** It is about 20 times faster on the same model, uses about 35 times fewer tokens, and was the only one that delivered a correct invoice report. DevExpress needed gpt-6.3-astra to get the amounts right. What DevExpress does better is the look: with gpt-6.3-astra its invoice is the nicer document.
+
+**Update, RPT-025:** with newer models we still keep our own pipeline, but the gap in correctness closes at the top. With Claude Opus 5.5 DevExpress also delivered correct invoices, after a workaround. See "The same test with newer models".
 
 Measured on 2026-12-18 and 19 with `poc/dx-benchmark.cs`: DevExpress 26.2.3, temperature 1, and the same prompt, schema, database and model for both pipelines. "Correct" means every item row, line total and total in the PDF matches the database, and every invoice or customer starts on its own page.
 
@@ -21,6 +23,47 @@ Measured on 2026-12-18 and 19 with `poc/dx-benchmark.cs`: DevExpress 26.2.3, tem
 
 The one wrong report printed product ids instead of names and came with a warning.
 
+## The same test with newer models (RPT-025)
+
+**We keep our own pipeline.** It was right in all 80 runs, with every model, in 3 to 10 seconds. DevExpress got the invoice right only with Claude Opus 5.5: in about 215 seconds and for about $1.80 per report, against 7 seconds and $0.04 for ours on the same model. Measured on 2026-12-19 with the same script, prompts and database.
+
+| Pipeline | Model | Report | Seconds | Tokens | Correct |
+|---|---|---|---|---|---|
+| Ours | gpt-6.2-sol | invoice | 7-8 | about 3,300 | 10 of 10 |
+| Ours | gpt-6.2-sol | customers | about 6 | about 3,100 | 10 of 10 |
+| Ours | gpt-6.1-terra | invoice | 8-10 | about 3,400 | 10 of 10 |
+| Ours | gpt-6.1-terra | customers | 6-7 | about 3,200 | 10 of 10 |
+| Ours | gpt-6-luna | invoice | 5-7 | 3,800-4,200 | 10 of 10 |
+| Ours | gpt-6-luna | customers | 3-4 | about 3,400 | 10 of 10 |
+| Ours | claude-opus-5-5 | invoice | 7-8 | about 5,500 | 10 of 10 |
+| Ours | claude-opus-5-5 | customers | about 4 | about 5,000 | 10 of 10 |
+| DevExpress | gpt-6.2-sol | invoice | 126-146 | 87,000-101,000 | 0 of 3: no invoice totals, two invoices per page |
+| DevExpress | gpt-6.2-sol | customers | 110-121 | 82,000-94,000 | 3 of 3 |
+| DevExpress | gpt-6.1-terra | invoice | 19-164 | 10,000-121,000 | 0 of 3: two gave no report, one has no invoice totals |
+| DevExpress | gpt-6.1-terra | customers | 124-152 | 78,000-91,000 | 2 of 3: the other run stopped at the 12-minute limit, after three calls |
+| DevExpress | gpt-6-luna | invoice | 101-160 | 167,000-285,000 | 0 of 3: the invoice totals are wrong ($0.00 in the one read by eye) |
+| DevExpress | gpt-6-luna | customers | 91-136 | 158,000-354,000 | 2 of 3: the other has all amounts right, but 21 pages instead of 20 |
+| DevExpress | claude-opus-5-5, as shipped | both | 11-16 | about 15,500 | 0 of 6: no report |
+| DevExpress | claude-opus-5-5, with a workaround | invoice | 207-225 | 334,000-346,000 | 3 of 3 |
+| DevExpress | claude-opus-5-5, with a workaround | customers | 247 | about 400,000 | 1 of 1 |
+
+The seconds and tokens of gpt-6.1-terra on the customers report leave out the run that stopped. DevExpress now handles the customers report, also with cheaper models.
+
+**The workaround.** DevExpress forces the model to call a tool. Claude Opus 5.5 does not accept that and answers with an error, so DevExpress as shipped gives no report. The benchmark script replaces the forced call with an instruction to call the tool. The apps have no such workaround.
+
+**Read by eye, one Opus invoice of each pipeline.** DevExpress's is the nicer document, with a "Bill to" block and a styled table, but its dates print a time ("1/15/2024 12:00:00 AM"). The test data has invoices with orders of several customers. DevExpress printed only the first customer above all items; ours printed each customer with their own items. The script does not check this: "correct" covers rows, amounts and pages.
+
+Totals at the right level (`poc/prompt-check.cs`, 8 runs of six prompts): 48 of 48 for each of the three gpt-6 models. gpt-5.4-mini had 47 of 48. claude-opus-5-5 also had 48 of 48 (RPT-026).
+
+### The default model: gpt-6-luna, then claude-opus-5-5
+
+**RPT-026, later the same day:** the default is now claude-opus-5-5, because the app will run on Anthropic keys. It was as good as gpt-6-luna in every test: 20 of 20 in the benchmark (table above), 48 of 48 totals and 20 of 20 changes with Modify. It costs about $0.03 to $0.04 per report; gpt-6-luna stays well under a cent. "Fix Issues with AI" runs on claude-opus-5-5 too, and on gpt-5.4-mini only without an Anthropic key. The rest of this section is about gpt-6-luna, which is in the dropdown when there is an OpenAI key.
+
+It was right in all 20 benchmark runs, is about as fast as gpt-5.4-mini, and costs $0.10 / $0.50 per million input / output tokens instead of $0.75 / $4.50.
+
+- **Modify:** five kinds of change, 8 runs each: the change was made and the rest left alone in 40 of 40 runs, the same as gpt-5.4-mini.
+- **"Fix Issues with AI"** stays on gpt-5.4-mini, fixed in the code of both hosts. It calls tools, which OpenAI refuses for gpt-6 models on the Chat Completions API at their default settings: with gpt-6.2-sol the web designer showed "Internal Server Error". A separate test call showed that gpt-6.1-terra and gpt-6-luna accept tools there with reasoning effort "none"; gpt-6.2-sol has no such setting. The apps do not set it, and whether the feature works well that way was not tested.
+
 ## The risk in our pipeline: totals at the wrong level
 
 The benchmark also showed how much the model depends on the exact text of our system prompt. A new wording of one unrelated line made gpt-5.4-mini print the invoice totals per order in 12 of 15 runs, with no warning. Other prompts already failed before that: on six prompts that resemble no example in the system prompt (`poc/prompt-check.cs`), a total for the main record was right in 1 of 24 runs.
@@ -34,6 +77,6 @@ A total at the wrong level under a row that does print something is still not de
 
 ## Details
 
-- gpt-6 models refuse tool calls on the Chat Completions API. DevExpress needs tool calls, so those runs use the Responses API. Our pipeline uses no tools.
+- gpt-6 models refuse tool calls on the Chat Completions API at their default settings. DevExpress needs tool calls, so those runs use the Responses API. Our pipeline uses no tools.
 - The DevExpress invoices run on because the page break sits in the footer of the nested report with `AfterBandExceptLastEntry`, and that footer prints once per invoice, so it is always the last entry.
 - The first benchmark round, before RPT-018 and RPT-023, had our invoice report at 0 of 4. Those two fixes made the difference, not the model.

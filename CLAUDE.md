@@ -73,7 +73,12 @@ There is no formal test suite.
 
 ### Hard-won constraints (verified, do not regress)
 
-- The own pipeline has no model restriction (default gpt-5.4-mini, `OpenAI:GenerateModel`).
+- The own pipeline has no model restriction (default claude-opus-5-5, `AI:GenerateModel`). Both
+  hosts get their models and chat clients from `AIModels` (Module, RPT-026); a provider takes part
+  when its key is set.
+- Claude through LLMTornado needs two corrections, both in `AIModels`: an output limit (without one
+  it asks for 1024 tokens, which cuts off a larger spec), and the answer schema as an instruction
+  (Claude refuses the schema of "Fix Issues with AI").
   Historical: the removed DX CTP workflow ran ONLY on gpt-5.2 at Temperature 1 — if the DX AI
   integration is ever revisited, start from the DONE.md recipes, not from scratch.
 - ANY edit of `SpecInstructions` can shift unrelated output: one reworded comment moved 12 of 15
@@ -82,7 +87,9 @@ There is no formal test suite.
 - `SpecPipeline` stores the result schema in the layout (`RebuildResultSchema`). Without it the
   designers flag every correct binding, and "Fix Issues with AI" works on those (RPT-021).
 - "Fix Issues with AI" calls tools; gpt-6 models refuse those on Chat Completions, which LLMTornado
-  uses here. Our own pipeline uses no tools.
+  uses here (terra and luna accept them only with reasoning effort "none"). So it runs on
+  claude-opus-5-5, or on gpt-5.4-mini without an Anthropic key, whatever the default model is.
+  Our own pipeline uses no tools.
 - The web designer adds empty margin bands on every save; `LayoutFingerprint` skips them.
 - Repair-style requests (`PromptToReportRequest` with an existing report) regenerate broadly AND
   mutate the passed instance — use fresh-roll + keep-best instead.
@@ -107,9 +114,14 @@ There is no formal test suite.
 Create `appsettings.Development.json` in the ReportDesigner project:
 ```json
 {
+  "AI": {
+    "GenerateModel": "claude-opus-5-5"
+  },
+  "Anthropic": {
+    "ApiKey": "sk-ant-..."
+  },
   "OpenAI": {
-    "ApiKey": "sk-...",
-    "GenerateModel": "gpt-5.4-mini"
+    "ApiKey": ""
   },
   "Database": {
     "ConnectionString": "Host=localhost;Port=5432;Database=xafaireportdesigner;Username=xaf;Password=xaf123",
@@ -118,4 +130,5 @@ Create `appsettings.Development.json` in the ReportDesigner project:
 }
 ```
 
-The OpenAI API key is required. The app shows an error dialog if not configured.
+The key of the default model's provider is required; without it the app does not start and says which
+setting is missing. The other key only adds that provider's models to the dropdown.
