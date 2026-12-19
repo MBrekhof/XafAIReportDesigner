@@ -4,9 +4,9 @@ AI-powered report designer on DevExpress XtraReports 26.2, in two hosts — a **
 desktop designer** and a **Blazor web designer** — sharing one engine. Reports are generated
 and modified from natural-language prompts against a Northwind-style PostgreSQL data model
 through an **own provider-agnostic AI pipeline** (any model via LLMTornado; ~4s per
-generation, ~2s per modification) that handles master-detail correctly. The DevExpress AI CTP
-integration was evaluated first and abandoned (slow, gpt-5.2-only, unreliable chat — full
-story in DOCS/DONE.md).
+generation, ~2s per modification) that handles master-detail correctly. DevExpress's own report
+generation was measured again on 26.2: slower, far more tokens, and no correct invoice report
+(`DOCS/RPT-020-benchmark.md`). One DevExpress AI feature is in use: *Fix Issues with AI*.
 
 ## Projects
 
@@ -21,7 +21,7 @@ story in DOCS/DONE.md).
 - **Own AI pipeline** (Database → AI → *Generate from Prompt*, with a model dropdown) — the LLM
   fills a small report-spec JSON; the deterministic `ReportSpecTranslator` builds the XtraReport.
   Provider-agnostic via LLMTornado — proven on gpt-5.4-mini (a model the DX CTP workflow cannot
-  use) at ~4s per generation vs 2–5 min for the CTP pipeline. Includes:
+  use) at ~4s per generation vs 1–5 min for the DevExpress pipeline. Includes:
   - `ReflectionSchemaDiscoveryService` — discovers `[AIVisible]`/`[AIDescription]` entities and
     emits the schema text (tables, columns, enums, FK graph) for the spec prompt;
   - `SchemaSqlDataSourceFactory` — builds the matching `SqlDataSource` (query per table +
@@ -31,12 +31,13 @@ story in DOCS/DONE.md).
   - `ReportSpecTranslator` — spec→layout translation encoding the band shapes proven against
     DX-generated layouts, plus deterministic chain repair (BFS over the relation graph fixes
     under-/over-qualified and wrong-direction field paths the LLM emits);
-  - **validation + cheap retries** — up to 3 fresh rolls, best result wins; a malformed or
-    throwing roll counts as a miss and never discards an earlier good one; remaining issues
-    are shown as a warning.
+  - **validation + cheap retries** — up to 3 rolls, best result wins; each next roll is told
+    what was wrong with the last one; a malformed or throwing roll counts as a miss and never
+    discards an earlier good one; remaining issues are shown as a warning.
   - `poc/translator-check.cs` — offline self-check of the translator and validator (no LLM, no
     database): `dotnet run poc/translator-check.cs` from the repo root. `poc/store-check.cs`
-    checks the report store against the dev database.
+    checks the report store against the dev database. `poc/prompt-check.cs` runs prompts with a
+    real model; use it after a change of the system prompt.
 - **Modify via AI** (same ribbon group) — spec-level modification for own-pipeline reports: the
   spec JSON travels inside the layout (`XtraReport.Extensions`), the LLM edits the spec, the
   translator rebuilds. Structural edits ("move quantity to the first column") are array edits —
@@ -49,6 +50,11 @@ story in DOCS/DONE.md).
   generating under an existing name is refused, predefined XAF rows are never overwritten, and
   names containing `/` or `\` are rejected up front (they double as web designer URLs). Saved
   layouts store the connection *name only* and credentials are restored on load.
+- **Fix Issues with AI** — in the designer's error list (Report Design Analyzer), both hosts.
+  DevExpress's feature, on the default model: it proposes a repair per error, for example a
+  misspelled field, and you approve each change. It sends error texts, field names and
+  expressions, no rows. It needs a model that accepts tool calls on the Chat Completions API,
+  so not gpt-6. An applied fix counts as a hand edit for Modify via AI.
 - Full DevExpress Report Designer ribbon UI (WinForms).
 - **Web designer** — the same pipeline + the browser Report Designer (`DxReportDesigner`).
   The home page (DevExpress Blazor) lists every report with search, an `AI` badge for
@@ -106,11 +112,19 @@ story in DOCS/DONE.md).
 
 - The own pipeline's spec covers title/master fields/nested levels/columns/totals — the common
   report shapes. Exotic layouts (cross-tabs, charts, side-by-side subreports) are not in the
-  spec yet; extend `ReportSpec` + `ReportSpecTranslator` as needs appear. Only the innermost
+  spec yet; extend `ReportSpec` + `ReportSpecTranslator` as needs appear. The model lists what it
+  had to leave out, and both hosts show that after generating. Only the innermost
   level renders as a table; intermediate levels print their fields once per row. A total says
-  which rows it is for (`per`: each invoice, or each order); there is no total over the whole report.
+  which rows it is for (`per`: each invoice, or each order). Only a plain list has totals over the whole report.
 - Modify via AI rebuilds from the spec: designer edits are detected (see Features) but not
   merged back into the spec. Font/colour-only edits are not detected.
+- A report can have one filter and one value to choose when it opens ("orders of a country I
+  pick"). Both work on the report's main table only, and an enum shows its number in the pick
+  list. The database applies them to that table; related tables are still loaded whole.
+- Check the totals of a new report: gpt-5.4-mini can put a total at the wrong level (per order
+  instead of per invoice; 1 of 48 test runs), and not every such case gives a warning.
+- Reports saved before RPT-021 hold no result schema, so the designer's error list shows errors
+  on correct fields. Generate or modify the report again before using *Fix Issues with AI*.
 - Keep prompts free of data semantics that contradict the schema (e.g. discount formulas) —
   newer models refuse on contradictions, older ones silently pick a side.
 - Web host: no authentication; Windows hosting only for now (report rendering uses
@@ -118,8 +132,7 @@ story in DOCS/DONE.md).
   offered on the home page only, not inside the designer (unsaved designer edits would be
   invisible to it); a running LLM call cannot be cancelled (the LlmTornado adapter ignores the
   token).
-- A "one row per X" prompt with no detail level renders as stacked labels per row, not a
-  table — the translator only builds a table for the innermost level.
+- A plain list ("one row per customer") is one table; more than about 8 columns gets cramped.
 
 ## Tech Stack
 

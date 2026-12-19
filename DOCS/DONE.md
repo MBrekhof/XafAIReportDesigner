@@ -1,5 +1,60 @@
 # Done
 
+#### RPT-022: Filter, report parameter, omitted list, smaller data source (ID: 3623)
+
+Completed 2026-12-19 (commits bdeab57, bf0af1b, 8ffa77a). A report can have one filter and one value to
+pick when it opens, both on the main table. It loads only the tables it uses, and both hosts list what the
+model left out. A total names the view it is for (`per`), in the user's words: before that, totals for the
+main record were right in 1 of 24 runs of `poc/prompt-check.cs`, after it in 24 of 24. An unchanged save
+from the web designer no longer counts as a manual edit. The WinForms message box was only compiled.
+
+#### RPT-021: DevExpress "Fix Issues with AI" in both designers (ID: 3622)
+
+Completed 2026-12-19 (commits 5e2e757, 8ffa77a). Works through LLMTornado with gpt-5.4-mini; gpt-6 models
+refuse tool calls on Chat Completions. It sends error texts, object paths, field names and expressions, no
+rows. The false XRE023/XRE024 errors came from a missing result schema in the layout; `SpecPipeline` now
+stores it. An applied fix counts as a manual edit. In WinForms only the start of the app was tested.
+
+#### RPT-020: DevExpress 26.2.3 report generation against our own pipeline (ID: 3621)
+
+Completed 2026-12-19 (commits 207700a, 786103e, 94311a6, 8ffa77a). We keep our own pipeline. The table and
+the reasons are in `DOCS/RPT-020-benchmark.md`; `poc/dx-benchmark.cs` repeats the measurement.
+
+#### RPT-024: Generated reports sometimes print an id instead of a name (ID: 3630)
+
+Completed 2026-12-19 (commits a0ad051, 786103e, 5e2e757). A printed raw id is a validation issue: the next
+roll is told, and the user gets a warning if it stays. An id that is only compared or counted is fine.
+
+#### RPT-017: A list without detail levels is a table (ID: 1587)
+
+Completed 2026-12-19 (commits fa16ec3, 786103e). Without levels and without a page per record, the master
+fields are the columns of one table, with the header on every page and the totals in the report footer.
+A page per record keeps the stacked labels. More than about 8 columns gets cramped.
+
+#### CARD-3429: DevExpress 26.1.7 temperature default (ID: 3429)
+
+Closed 2026-12-19 without a change: the RPT-020 benchmark sets temperature 1 for both pipelines, and our own
+pipeline does not use the DevExpress text extensions.
+
+#### RPT-023: Invoice reports printed a third of the items and wrong totals (ID: 3625)
+
+Completed 2026-12-18 (commit bb4d68d). DevExpress prints only the first related row when a table column
+steps through a one-to-many relation. The translator now gives the table the missing level, and
+`ValidateBindings` reports every such step that is left. Totals got `per`, so an invoice with three orders
+has one invoice total.
+
+#### RPT-019: Upgrade to DevExpress 26.2.3 (ID: 3620)
+
+Completed 2026-12-18 (commit 440e2dd). DevExpress 26.2.3, EF Core 10.0.16, Npgsql EF provider 10.0.4. No
+source changes. Layouts made on 26.1.3 do not read as edited. The OpenTelemetry.Api 1.14.0 warning
+(moderate) comes from LlmTornado and remains.
+
+#### RPT-018: Two-level reports printed only the first intermediate row (ID: 3619)
+
+Completed 2026-12-18 (commit ccfba7a). Each level is its own nested `DetailReportBand` with its absolute path
+and an explicit `DataSource`. Before, the customers report printed 60 of 150 items and its totals agreed
+with what was printed. `poc/nesting-check.cs` compares the printed rows with the database.
+
 #### RPT-010: Web UI refinement (ID: 1063)
 
 Completed 2026-09-09 (branch `rpt-010-web-ui`, commits 322a97f, 268eb53; concept

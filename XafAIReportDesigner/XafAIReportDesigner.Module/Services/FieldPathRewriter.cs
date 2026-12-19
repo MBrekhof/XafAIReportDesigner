@@ -10,7 +10,8 @@ namespace XafAIReportDesigner.Module.Services
     /// <param name="IsCollection">The path names the rows an aggregate runs over: [Path].Sum(...).</param>
     /// <param name="InAggregate">The path is inside an aggregate.</param>
     /// <param name="Nested">The path is inside a collection aggregate, so Entity is not the expression's own entity.</param>
-    internal record FieldPath(string Entity, string Path, bool IsCollection, bool InAggregate, bool Nested);
+    /// <param name="Compared">The path is only tested (a comparison, Is Null, an aggregate's condition): its value is not printed.</param>
+    internal record FieldPath(string Entity, string Path, bool IsCollection, bool InAggregate, bool Nested, bool Compared);
 
     /// <summary>
     /// Visits every field path of a criteria expression together with the entity it is evaluated
@@ -22,7 +23,7 @@ namespace XafAIReportDesigner.Module.Services
         private readonly Dictionary<(string, string), string> _relations;
         private readonly Func<FieldPath, string> _rewrite;
         private string? _entity;
-        private bool _inAggregate, _nested;
+        private bool _inAggregate, _nested, _compared;
 
         private FieldPathRewriter(string entity, Dictionary<(string, string), string> relations, Func<FieldPath, string> rewrite) =>
             (_entity, _relations, _rewrite) = (entity, relations, rewrite);
@@ -51,6 +52,29 @@ namespace XafAIReportDesigner.Module.Services
 
         public override CriteriaOperator Visit(OperandProperty theOperand) => Patch(theOperand, isCollection: false);
 
+        public override CriteriaOperator Visit(BinaryOperator theOperator) =>
+            theOperator.OperatorType is BinaryOperatorType.Equal or BinaryOperatorType.NotEqual or BinaryOperatorType.Less
+                or BinaryOperatorType.LessOrEqual or BinaryOperatorType.Greater or BinaryOperatorType.GreaterOrEqual
+                ? Compared(() => base.Visit(theOperator)) : base.Visit(theOperator);
+
+        public override CriteriaOperator Visit(UnaryOperator theOperator) =>
+            theOperator.OperatorType == UnaryOperatorType.IsNull ? Compared(() => base.Visit(theOperator)) : base.Visit(theOperator);
+
+        public override CriteriaOperator Visit(InOperator theOperator) => Compared(() => base.Visit(theOperator));
+
+        public override CriteriaOperator Visit(FunctionOperator theOperator) =>
+            theOperator.OperatorType == FunctionOperatorType.IsNullOrEmpty
+            || theOperator.OperatorType == FunctionOperatorType.IsNull && theOperator.Operands.Count == 1
+                ? Compared(() => base.Visit(theOperator)) : base.Visit(theOperator);
+
+        private CriteriaOperator Compared(Func<CriteriaOperator> visit)
+        {
+            var compared = _compared;
+            _compared = true;
+            try { return visit(); }
+            finally { _compared = compared; }
+        }
+
         public override CriteriaOperator Visit(AggregateOperand theOperand)
         {
             var (entity, inAggregate, nested) = (_entity, _inAggregate, _nested);
@@ -65,8 +89,8 @@ namespace XafAIReportDesigner.Module.Services
             try
             {
                 return theOperand.AggregateType == Aggregate.Custom
-                    ? NewIfDifferent(theOperand, collection, Process(theOperand.CustomAggregateOperands), Process(theOperand.Condition))
-                    : NewIfDifferent(theOperand, collection, Process(theOperand.AggregatedExpression), Process(theOperand.Condition));
+                    ? NewIfDifferent(theOperand, collection, Process(theOperand.CustomAggregateOperands), Compared(() => Process(theOperand.Condition)))
+                    : NewIfDifferent(theOperand, collection, Process(theOperand.AggregatedExpression), Compared(() => Process(theOperand.Condition)));
             }
             finally { (_entity, _inAggregate, _nested) = (entity, inAggregate, nested); }
         }
@@ -75,7 +99,7 @@ namespace XafAIReportDesigner.Module.Services
         {
             // An unresolved collection is reported by itself; ^ (the parent row) is left alone.
             if (_entity == null || property.PropertyName.Contains('^')) return property;
-            var path = _rewrite(new FieldPath(_entity, property.PropertyName, isCollection, _inAggregate, _nested));
+            var path = _rewrite(new FieldPath(_entity, property.PropertyName, isCollection, _inAggregate, _nested, _compared));
             return path == property.PropertyName ? property : new OperandProperty(path);
         }
     }

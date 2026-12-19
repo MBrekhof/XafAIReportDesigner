@@ -1,7 +1,9 @@
 using DevExpress.Blazor;
+using DevExpress.AspNetCore.Reporting;
 using DevExpress.Blazor.Reporting;
 using DevExpress.DataAccess;
 using DevExpress.XtraReports.Web.Extensions;
+using Microsoft.Extensions.AI;
 using XafAIReportDesigner.Module.Services;
 using XafAIReportDesigner.Web.Components;
 using XafAIReportDesigner.Web.Services;
@@ -43,6 +45,12 @@ builder.Services.AddSingleton(sp => new AIReportService(
     builder.Configuration["OpenAI:GenerateModel"] ?? "gpt-5.4-mini"));
 builder.Services.AddSingleton(sp => new ReportDataV2Store(connectionString));
 builder.Services.AddScoped<UiState>(); // per-circuit: the model picked in the top bar
+
+// "Fix Issues with AI" in the designer's error list (RPT-021). The user approves every change.
+// It sends the error, field names and expressions, no rows. It calls tools, which gpt-6 models
+// refuse on the Chat Completions API that LLMTornado uses here.
+builder.Services.AddScoped<IChatClient>(sp => sp.GetRequiredService<AIReportService>().CreateChatClient());
+builder.Services.AddDevExpressAI(ai => ai.AddWebReportingAIIntegration(r => r.AddReportDesignTroubleshooter()));
 
 var app = builder.Build();
 

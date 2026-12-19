@@ -10,6 +10,7 @@
     <PackageReference Include="DevExpress.Blazor" Version="26.2.3" />
     <PackageReference Include="DevExpress.Blazor.Reporting.JSBasedControls" Version="26.2.3" />
     <PackageReference Include="DevExpress.AspNetCore.Reporting" Version="26.2.3" />
+    <PackageReference Include="DevExpress.AIIntegration.AspNetCore.Reporting" Version="26.2.3" />
     <PackageReference Include="LlmTornado" Version="*" />
     <PackageReference Include="LlmTornado.Microsoft.Extensions.AI" Version="*" />
   </ItemGroup>

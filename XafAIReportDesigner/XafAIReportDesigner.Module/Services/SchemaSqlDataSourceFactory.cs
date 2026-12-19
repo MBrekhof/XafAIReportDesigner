@@ -4,6 +4,7 @@ using System.Linq;
 using DevExpress.Data.Filtering;
 using DevExpress.DataAccess.ConnectionParameters;
 using DevExpress.DataAccess.Sql;
+using DevExpress.XtraReports.Parameters;
 using DevExpress.XtraReports.UI;
 
 namespace XafAIReportDesigner.Module.Services
@@ -56,6 +57,73 @@ namespace XafAIReportDesigner.Module.Services
             return dataSource;
         }
 
+        /// <summary>Removes the queries and relations of the views a report does not read.</summary>
+        public static void KeepOnly(SqlDataSource dataSource, ISet<string> views)
+        {
+            foreach (var relation in dataSource.Relations.Where(r => !views.Contains(r.MasterQueryName) || !views.Contains(r.DetailQueryName)).ToList())
+                dataSource.Relations.Remove(relation);
+            foreach (var query in dataSource.Queries.Where(q => !views.Contains(q.Name)).ToList())
+                dataSource.Queries.Remove(query);
+        }
+
+        /// <summary>The query behind the report's own rows; null for a report without our kind of data source.</summary>
+        public static SelectQuery MasterQuery(XtraReport report) =>
+            (report.DataSource as SqlDataSource)?.Queries.FirstOrDefault(q => q.Name == report.DataMember) as SelectQuery;
+
+        /// <summary>
+        /// Puts the spec's filter and parameter in the master query, so the database selects the rows.
+        /// ponytail: the other views are still loaded whole. Fine for this database; WLNCentral's copy
+        /// joins every query back to the filtered master, port that when a view gets too big to load.
+        /// </summary>
+        public static void SelectMasterRows(XtraReport report, SchemaInfo schema, string filter, ParameterSpec parameter)
+        {
+            if (filter == null && parameter == null) return;
+            var view = report.DataMember;
+            var query = MasterQuery(report) ?? throw new InvalidOperationException($"'{view}' is not a view of the schema.");
+            var relations = BuildRelationMap(schema);
+            CriteriaOperator condition = null;
+            if (filter != null)
+            {
+                // A select query names its columns [View.Column]; the spec writes them bare, or sometimes like that.
+                try { condition = CriteriaOperator.Parse(filter); }
+                catch (DevExpress.Data.Filtering.Exceptions.CriteriaParserException ex)
+                { throw new InvalidOperationException($"The filter does not parse: {filter}", ex); }
+                condition = FieldPathRewriter.Rewrite(condition, view, relations,
+                    p => p.Path.StartsWith(view + ".") ? p.Path : view + "." + p.Path);
+            }
+            if (parameter == null) { query.FilterString = condition.ToString(); return; }
+
+            var name = parameter.Column.Split('.')[^1].Trim('[', ']', ' ');
+            var column = schema.Entities.First(e => e.TableName == view).Properties
+                .FirstOrDefault(p => p.ColumnName.Equals(name, StringComparison.OrdinalIgnoreCase))
+                ?? throw new InvalidOperationException($"Parameter: '{parameter.Column}' is not a column of {view}.");
+            var type = Nullable.GetUnderlyingType(column.ClrType) ?? column.ClrType;
+            if (type.IsEnum) type = typeof(int); // stored as a number; the pick list shows the number too
+
+            var field = new OperandProperty(view + "." + column.ColumnName);
+            var parameterName = "p" + column.ColumnName;
+            query.Parameters.Add(new QueryParameter(parameterName, typeof(DevExpress.DataAccess.Expression),
+                new DevExpress.DataAccess.Expression("?" + parameterName, type)));
+            query.FilterString = CriteriaOperator.And(condition, new BinaryOperator(field, new OperandParameter(parameterName), BinaryOperatorType.Equal)).ToString();
+
+            // The pick list: the values the filter leaves, without the parameter itself.
+            var choices = SelectQueryFluentBuilder.AddTable(view).SelectColumn(column.ColumnName).SortBy(column.ColumnName).Build(view + "Choices");
+            choices.Distinct = true;
+            choices.FilterString = CriteriaOperator.And(condition, new NotOperator(new NullOperator(field))).ToString();
+            var dataSource = (SqlDataSource)report.DataSource;
+            dataSource.Queries.Add(choices);
+            report.Parameters.Add(new Parameter
+            {
+                Name = parameterName,
+                Description = string.IsNullOrWhiteSpace(parameter.Label) ? column.ColumnName : parameter.Label,
+                Type = type,
+                ValueSourceSettings = new DynamicListLookUpSettings
+                {
+                    DataSource = dataSource, DataMember = choices.Name, ValueMember = column.ColumnName, DisplayMember = column.ColumnName,
+                },
+            });
+        }
+
         /// <summary>
         /// Expression rules + the relation list for the data source built by <see cref="Create"/>,
         /// appended to the AI schema so spec expressions match by construction. Band layout is
@@ -92,8 +160,18 @@ namespace XafAIReportDesigner.Module.Services
             var relations = BuildRelationMap(schema);
             var columns = BuildColumnMap(schema);
             var collections = BuildCollectionRelations(schema);
+            var foreignKeys = ForeignKeys(schema).Select(f => (f.OwnerTable, f.FkColumn)).ToHashSet();
 
             ValidateBands(report.Bands, ResolveContext(report.DataMember, relations, columns, issues, "report"));
+            if (MasterQuery(report)?.FilterString is { Length: > 0 } filter)
+                FieldPathRewriter.Rewrite(filter, report.DataMember, relations, p =>
+                {
+                    // [View.Column] and nothing else: this becomes the WHERE of one table.
+                    var name = p.Path.StartsWith(report.DataMember + ".") ? p.Path[(report.DataMember.Length + 1)..] : p.Path;
+                    if (p.InAggregate || p.IsCollection || !columns[report.DataMember].Contains(name))
+                        issues.Add($"filter: [{name}] is not a column of {report.DataMember} — a filter can only use the master view's own columns.");
+                    return p.Path;
+                });
             return issues;
 
             void ValidateBands(BandCollection bands, string contextEntity)
@@ -107,6 +185,14 @@ namespace XafAIReportDesigner.Module.Services
                     foreach (var binding in band.ExpressionBindings.Cast<ExpressionBinding>())
                         ValidateExpression(binding.Expression, band.Name, band.Name, bandContext, inTable: false);
                     ValidateControls(band, band, bandContext);
+
+                    // Totals sit in the footer of the band below the row they are for. Models write such
+                    // a total for an order that prints nothing while they mean the whole invoice.
+                    if (band is DetailReportBand { Parent: DetailReportBand owner } &&
+                        ((DetailReportBand)band).Bands.OfType<GroupFooterBand>().Any(f => f.Controls.Count > 0) &&
+                        owner.Bands.OfType<DetailBand>().All(d => d.Controls.Count == 0))
+                        issues.Add($"The totals per {owner.DataMember.Split('.')[^1]} row have nothing above them that says which row they are for: " +
+                            $"for totals per {report.DataMember} row set \"per\" to \"{report.DataMember}\", otherwise give that level headerFields.");
                     if (band is DetailReportBand nested)
                         ValidateBands(nested.Bands, bandContext);
                 }
@@ -173,8 +259,11 @@ namespace XafAIReportDesigner.Module.Services
                 }
                 // ponytail: not reported for single labels. An invoice has no customer of its own, and
                 // [InvoicesOrders].[OrdersCustomers].[CompanyName] is the sensible way to show one.
-                return losesRows && (inTable || path.InAggregate || path.IsCollection)
-                    ? "goes through a one-to-many relation and reads only the first related row — it needs its own level."
+                if (losesRows && (inTable || path.InAggregate || path.IsCollection))
+                    return "goes through a one-to-many relation and reads only the first related row — it needs its own level.";
+                // Testing an id is fine; printing one, also as Max([ID]), shows a GUID where the reader expects a name (RPT-024).
+                return !path.Compared && !path.IsCollection && (segments[^1] == "ID" || foreignKeys.Contains((entity, segments[^1])))
+                    ? "prints a raw id — use a readable column of the related view."
                     : null;
             }
         }

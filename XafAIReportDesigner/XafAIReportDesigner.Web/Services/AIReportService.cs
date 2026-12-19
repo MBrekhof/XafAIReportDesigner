@@ -10,7 +10,8 @@ using XafAIReportDesigner.Module.Services;
 namespace XafAIReportDesigner.Web.Services;
 
 /// <summary>SavedAs is the name the layout landed under (differs from the request when Modify preserved an edited report).</summary>
-public record AIReportResult(bool Success, string Message, IReadOnlyList<string> Issues, string? SavedAs = null);
+public record AIReportResult(bool Success, string Message, IReadOnlyList<string> Issues, string? SavedAs = null,
+    IReadOnlyList<string>? Omitted = null);
 
 /// <summary>Web front for the own pipeline: generate/modify a report and save it to ReportDataV2.</summary>
 public sealed class AIReportService(
@@ -73,14 +74,13 @@ public sealed class AIReportService(
         return note != null && result.Success ? result with { Message = note } : result;
     }
 
+    public IChatClient CreateChatClient(string? model = null) =>
+        new TornadoApi([new ProviderAuthentication(LLmProviders.OpenAi, apiKey)]).AsChatClient(model ?? defaultModel);
+
     private async Task<AIReportResult> RunAsync(string systemPrompt, string userPrompt, string promptToEmbed,
         string model, Func<XtraReport, string> persist, Action<string>? setStatus)
     {
-        var api = new TornadoApi(new List<ProviderAuthentication>
-        {
-            new ProviderAuthentication(LLmProviders.OpenAi, apiKey),
-        });
-        IChatClient chatClient = api.AsChatClient(model);
+        var chatClient = CreateChatClient(model);
 
         var b = new NpgsqlConnectionStringBuilder(connectionString);
         var result = await SpecPipeline.RollBestAsync(chatClient, schemaService.Schema,
@@ -96,7 +96,7 @@ public sealed class AIReportService(
         var issues = result.Issues ?? [];
         return new AIReportResult(true,
             issues.Count == 0 ? $"'{savedAs}' saved." : $"'{savedAs}' saved with {issues.Count} unresolved binding(s).",
-            issues, savedAs);
+            issues, savedAs, result.Omitted);
     }
 
     private static string Persist(ReportDataV2Store store, XtraReport report, string name, bool insert)

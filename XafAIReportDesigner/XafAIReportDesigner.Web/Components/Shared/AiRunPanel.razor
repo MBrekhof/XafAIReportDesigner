@@ -52,6 +52,13 @@
                 @foreach (var issue in _result.Issues) { <li>@issue</li> }
             </ul>
         }
+        @if (_result.Omitted is { Count: > 0 } omitted)
+        {
+            <p class="issues" style="padding-left:0" id="omitted">⚠ Not in the report:</p>
+            <ul class="issues">
+                @foreach (var part in omitted) { <li>@part</li> }
+            </ul>
+        }
         <div class="row">
             @if (_result.Success)
             {

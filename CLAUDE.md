@@ -12,9 +12,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Standalone WinForms AI-powered report designer built on DevExpress XtraReports 26.2. All AI
 runs through the **own pipeline** (Database ribbon → Generate from Prompt / Modify via AI) —
 any LLM via LLMTornado fills a report-spec JSON, the deterministic `ReportSpecTranslator`
-(Module) builds the XtraReport; ~4s per generation. The DevExpress AI CTP integration
-(wizard/chat behaviors) was evaluated and REMOVED 2026-07-19 — slow, gpt-5.2-only, unreliable
-chat; recipes preserved in DOCS/DONE.md. Entity metadata is discovered via reflection from a
+(Module) builds the XtraReport; ~4s per generation. DevExpress's report generation (wizard/chat
+behaviors) was REMOVED 2026-07-19 and measured again on 26.2 (`DOCS/RPT-020-benchmark.md`): keep
+ours. Its "Fix Issues with AI" in the error list IS used, in both hosts (RPT-021). Entity metadata is discovered via reflection from a
 shared Module assembly containing Northwind-style business objects.
 
 ## Build & Run Commands
@@ -76,6 +76,14 @@ There is no formal test suite.
 - The own pipeline has no model restriction (default gpt-5.4-mini, `OpenAI:GenerateModel`).
   Historical: the removed DX CTP workflow ran ONLY on gpt-5.2 at Temperature 1 — if the DX AI
   integration is ever revisited, start from the DONE.md recipes, not from scratch.
+- ANY edit of `SpecInstructions` can shift unrelated output: one reworded comment moved 12 of 15
+  invoice totals to the orders. Run `poc/prompt-check.cs -- 8` and `poc/dx-benchmark.cs` (ours,
+  both reports, 10+ runs) after every edit. Naming a language in the prompt makes the model use one.
+- `SpecPipeline` stores the result schema in the layout (`RebuildResultSchema`). Without it the
+  designers flag every correct binding, and "Fix Issues with AI" works on those (RPT-021).
+- "Fix Issues with AI" calls tools; gpt-6 models refuse those on Chat Completions, which LLMTornado
+  uses here. Our own pipeline uses no tools.
+- The web designer adds empty margin bands on every save; `LayoutFingerprint` skips them.
 - Repair-style requests (`PromptToReportRequest` with an existing report) regenerate broadly AND
   mutate the passed instance — use fresh-roll + keep-best instead.
 - Full recipes and gotchas: `DOCS/DONE.md` (RPT-001…RPT-004 entries).

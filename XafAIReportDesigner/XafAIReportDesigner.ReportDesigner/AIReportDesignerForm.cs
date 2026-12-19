@@ -1,9 +1,12 @@
 using System.IO;
 using System.Text;
+using DevExpress.AIIntegration;
+using DevExpress.AIIntegration.WinForms.Reporting;
 using DevExpress.DataAccess.ConnectionParameters;
 using DevExpress.DataAccess.Sql;
 using DevExpress.DataAccess.Wizard.Model;
 using DevExpress.DataAccess.Wizard.Services;
+using DevExpress.Utils.Behaviors;
 using DevExpress.XtraBars;
 using DevExpress.XtraBars.Ribbon;
 using DevExpress.XtraReports.UI;
@@ -31,6 +34,7 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
     private readonly ReflectionSchemaDiscoveryService _schemaService;
     private readonly string _apiKey;
     private readonly string _defaultGenerateModel;
+    private readonly BehaviorManager _behaviors = new();
     private BarEditItem? _modelItem;
 
     public AIReportDesignerForm(string connectionString, ReflectionSchemaDiscoveryService schemaService,
@@ -63,6 +67,10 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
             mdiController.AddService(typeof(IConnectionStorageService), connectionService);
             mdiController.RemoveService(typeof(IConnectionProviderService));
             mdiController.AddService(typeof(IConnectionProviderService), connectionService);
+
+            // "Fix Issues with AI" in the error list (RPT-021); see the web host's Program.cs.
+            AIExtensionsContainerDesktop.Default.RegisterChatClient(CreateChatClient(_defaultGenerateModel));
+            _behaviors.Attach<ReportDesignTroubleshooterBehavior>(mdiController);
         }
 
         AddDatabaseMenuItems();
@@ -198,11 +206,7 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
 
         try
         {
-            var api = new TornadoApi(new List<ProviderAuthentication>
-            {
-                new ProviderAuthentication(LLmProviders.OpenAi, _apiKey),
-            });
-            IChatClient chatClient = api.AsChatClient(model);
+            var chatClient = CreateChatClient(model);
 
             var result = await SpecPipeline.RollBestAsync(chatClient, _schemaService.Schema,
                 systemPrompt, userPrompt, promptToEmbed,
@@ -221,6 +225,11 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
                     (bestIssues.Count > 12 ? $"\n… and {bestIssues.Count - 12} more" : ""),
                     title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
+            if (result.Omitted is { Count: > 0 } omitted)
+            {
+                MessageBox.Show("Not in the report:\n\n- " + string.Join("\n- ", omitted),
+                    title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
             OpenReport(best);
             return best;
         }
@@ -235,6 +244,9 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
             statusForm.Close();
         }
     }
+
+    private IChatClient CreateChatClient(string model) =>
+        new TornadoApi([new ProviderAuthentication(LLmProviders.OpenAi, _apiKey)]).AsChatClient(model);
 
     private string? PromptForText(string title, string caption)
     {
