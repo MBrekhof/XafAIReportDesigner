@@ -2,7 +2,7 @@
 
 ## State
 
-RPT-025, RPT-026 and RPT-027 (charts) are on `master`. RPT-028 (cross tabs) is on branch `rpt-028-cross-tab`, pushed, waiting for Martin's test. Reviewed by Mistral Vibe (`DOCS/reviews/2026-12-19-rpt-028/`).
+RPT-025, RPT-026, RPT-027 (charts) and RPT-028 (cross tabs) are on `master`. Martin tested RPT-028; Mistral Vibe reviewed it (`DOCS/reviews/2026-12-19-rpt-028/`).
 
 - **Cross tabs:** one sum, count or average, with one or two fields down the side and one across the top, with totals. Per main record, once at the end, or as the whole report. Code: `CrossTabBuilder` (Module).
 - **Too wide for the page:** the whole report becomes landscape, based on the data at the moment of generating. What still does not fit continues on the next page with the row names repeated.
@@ -12,11 +12,11 @@ RPT-025, RPT-026 and RPT-027 (charts) are on `master`. RPT-028 (cross tabs) is o
 
 ## Next
 
-After Martin confirms RPT-028: merge the branch to `master` and add the entry to `DOCS/DONE.md`. That entry closes the card, so not before. Nothing was changed in WLNCentral; that goes through its own board.
+No open work from this session. Nothing was changed in WLNCentral; that goes through its own board.
 
 ## Not tested
 
-- Cross tabs in the WinForms app: it compiles and uses the same code as the web app, but nobody opened one there.
+- Claude tested cross tabs only in the web app. Martin tested too; which app is not recorded.
 - "Fix Issues with AI" on Claude gave a suggestion, not a change to apply. gpt-5.4-mini did the same on that error.
 
 ## Watch out

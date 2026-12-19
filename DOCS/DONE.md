@@ -1,5 +1,12 @@
 # Done
 
+#### RPT-028: Cross tabs in generated reports (ID: 3635)
+
+Completed 2026-12-19 (commit 4b44b56). One sum, count or average, one or two fields down the side, one across
+the top, with totals; per main record, once at the end, or as the whole report. Too wide makes the report
+landscape, the rest continues on the next page. Charts and cross tabs share `ViewQuery`; `poc/crosstab-check.cs`
+compares every printed cell and total with the database. Martin tested it.
+
 #### RPT-027: Charts in generated reports (ID: 3634)
 
 Completed 2026-12-19 (commit d527be3). Bar, line or pie of one sum, count or average, split by month, quarter,
