@@ -38,7 +38,8 @@ only with Claude Opus 5.5 (`DOCS/RPT-020-benchmark.md`). One DevExpress AI featu
   - `poc/translator-check.cs` — offline self-check of the translator and validator (no LLM, no
     database): `dotnet run poc/translator-check.cs` from the repo root. `poc/store-check.cs`
     checks the report store against the dev database. `poc/chart-check.cs` compares every bar, point and slice with the dev database, and
-    `poc/crosstab-check.cs` every cell and total of a cross tab. `poc/prompt-check.cs` runs prompts with a
+    `poc/crosstab-check.cs` every cell and total of a cross tab; `poc/nesting-check.cs` does it for the rows and
+    totals of lists and levels. `poc/prompt-check.cs` runs prompts with a
     real model; use it after a change of the system prompt.
 - **Modify via AI** (same ribbon group) — spec-level modification for own-pipeline reports: the
   spec JSON travels inside the layout (`XtraReport.Extensions`), the LLM edits the spec, the
@@ -120,11 +121,17 @@ only with Claude Opus 5.5 (`DOCS/RPT-020-benchmark.md`). One DevExpress AI featu
 ## Known limitations
 
 - The own pipeline's spec covers title/master fields/nested levels/columns/totals — the common
-  report shapes, plus simple charts and cross tabs. Exotic layouts (side-by-side subreports) are not in the
+  report shapes, plus several lists per record, simple charts and cross tabs. Exotic layouts (side-by-side subreports) are not in the
   spec yet; extend `ReportSpec` + `ReportSpecTranslator` as needs appear. The model lists what it
   had to leave out, and both hosts show that after generating. Only the innermost
   level renders as a table; intermediate levels print their fields once per row. A total says
   which rows it is for (`per`: each invoice, or each order). Only a plain list has totals over the whole report.
+- Several separate lists can stand below each other under each main record (an employee's orders, then
+  the territories), each with a title, its own levels and its own totals. A list without rows for a
+  record prints nothing there, its title included; only a list that goes through two levels (the items of
+  an employee's orders) keeps its title and column headers when there are orders without items. A list has one row per row of its table, so "the suppliers
+  of these products" names a supplier once per product. Separate lists under the rows of a list, or side by
+  side, are listed as left out.
 - A chart is a bar, line or pie of one value (sum, count or average), split by month, quarter, year
   or one field. It prints once per main record or once at the end of the report. Several series in one
   chart and other chart types are listed as left out. With more than 15 categories the rest becomes

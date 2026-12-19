@@ -14,7 +14,9 @@ namespace XafAIReportDesigner.Module.Services
     public record ReportSpec(string Title, string MasterView, bool PagePerMasterRow,
         List<FieldSpec> MasterFields, List<LevelSpec> Levels, List<TotalSpec> Totals,
         string? Filter = null, ParameterSpec? Parameter = null, List<string>? Omitted = null, List<ChartSpec>? Charts = null,
-        List<CrossTabSpec>? CrossTabs = null);
+        List<CrossTabSpec>? CrossTabs = null, List<ListSpec>? Lists = null);
+    /// <summary>One of several separate lists under each master row (RPT-029), with levels and totals of its own.</summary>
+    public record ListSpec(string? Title, List<LevelSpec> Levels, List<TotalSpec> Totals);
     /// <summary>One value over the rows of <paramref name="View"/>, split by one field; see <see cref="ChartBuilder"/>.</summary>
     /// <param name="Per">The master view: a chart per master row. Null: one at the end of the report, over all rows.</param>
     public record ChartSpec(string Type, string? Title, string? Per, string View, string Value, string By, string? Period, string? Format);
@@ -58,12 +60,13 @@ JSON shape:
     }
   ],
   "totals": [ {"label": string, "per": string|null, "expression": string, "format": string|null} ]   // "per": the VIEW whose rows each get their own total, see the rule below
+  "lists": [ {"title": string, "levels": [as above], "totals": [as above]} ],   // ONLY when the user asks for two or more separate lists under each masterView row, see the list rule below. Usually []
   "charts": [ {"type": "bar"|"line"|"pie", "title": string, "per": string|null, "view": string, "value": string, "by": string, "period": "month"|"quarter"|"year"|null, "format": string|null} ],   // ONLY when the user asks for a chart, see the chart rule below. Usually []
   "crossTabs": [ {"title": string, "per": string|null, "view": string, "value": string, "rows": [ {"by": string, "period": "month"|"quarter"|"year"|null, "label": string} ], "column": {"by": string, "period": "month"|"quarter"|"year"|null}, "totalLabel": string, "format": string|null} ],   // ONLY when the user asks for a cross tab (pivot, matrix): one or two fields down the side and another across the top, see the cross tab rule below. Usually []
   "omitted": [string]                // what the user ASKED FOR and will not find in the printed report, each quoted from the request in the user's own words. Usually []. Never drop a requested part silently, never list something the user did not ask for, no remarks on how you built it
 }
 
-What a spec cannot do (list such requests in omitted): sorting, grouping, subtotals per period, filtering the rows of a level or filtering on related views, charts with more than one value or series, cross tabs with more than one value, more than two row fields or more than one column field, chart types other than bar, line and pie, data that is not in the schema below.
+What a spec cannot do (list such requests in omitted): sorting, grouping, subtotals per period, filtering the rows of a level or filtering on related views, separate lists under the rows of a level, lists side by side, charts with more than one value or series, cross tabs with more than one value, more than two row fields or more than one column field, chart types other than bar, line and pie, data that is not in the schema below.
 
 Expression rules (DevExpress criteria language):
 - masterFields may use ONLY columns of the master view, e.g. [InvoiceNumber], or functions over them: FormatString('{0:d}', [InvoiceDate]).
@@ -72,6 +75,7 @@ Expression rules (DevExpress criteria language):
 - Computed columns may use + - * / and parentheses, e.g. [Quantity] * [UnitPrice] * (1 - [Discount] / 100).
 - totals use aggregates over the innermost level's rows: Sum(expr), Count(), Avg(expr); literals allowed, e.g. Sum(...) * 0.21.
 - "per" of a total answers "one total for each what?" in the user's words, as a view name: "at the bottom of each invoice: subtotal" and "invoice total" are "Invoices", also when the items sit under the invoice's orders (the total then covers ALL its orders); "order total" is "Orders". Never the innermost view. Null without levels.
+- Two or more separate lists under each masterView row (per customer a list of the orders, and below it a list of all items ordered) go in "lists", in the order they print. Each has a title, its own "levels" starting from masterView, and its own "totals"; the report's own "levels" and "totals" are then []. Details of each row of a list (the items of each order, under that order) are a deeper level of that list, not a second list.
 - A chart shows one value split by one field. "view" is the view whose rows are added up or counted: masterView or a view below it, also when the report has no table of it, e.g. "OrderItems" for revenue, "Orders" for a number of orders. "value" is one Sum(expr), Avg(expr) or Count() over those rows and "by" is one field (a person: the first and last name joined with + into one), both written from a row of "view", e.g. "by": "[OrderItemsOrders].[OrderDate]" with "period": "month". "period" is for dates only and required there. "per" is masterView for a chart per masterView row, null for one chart at the end of the report over everything; when the user does not say which, masterView if pagePerMasterRow, else null.
 - A cross tab shows one value split by one or two fields down the side ("rows", the outer one first) and one field across the top ("column"), and adds its own totals. "per", "view", "value", "by" and "period" work as for a chart. "totalLabel" is the word for its totals, e.g. "Total".
 - A report that is only a chart or a cross tab has "masterFields": [], "levels": [], "totals": [] and "pagePerMasterRow": false. Its masterView is the "view" of that chart or cross tab, or the view above it that has the column of the filter.
@@ -214,12 +218,14 @@ Expression rules (DevExpress criteria language):
             var masterFields = spec.MasterFields ?? [];
             var levels = spec.Levels ?? [];
             var totals = spec.Totals ?? [];
+            var lists = spec.Lists ?? [];
+            if (lists.Any(l => l == null)) return null;
             if (masterFields.Any(f => string.IsNullOrWhiteSpace(f?.Expression)) ||
-                totals.Any(t => string.IsNullOrWhiteSpace(t?.Expression)) ||
+                totals.Concat(lists.SelectMany(l => l.Totals ?? [])).Any(t => string.IsNullOrWhiteSpace(t?.Expression)) ||
                 (spec.Charts ?? []).Any(c => string.IsNullOrWhiteSpace(c?.View) || string.IsNullOrWhiteSpace(c.Value) || string.IsNullOrWhiteSpace(c.By)) ||
                 (spec.CrossTabs ?? []).Any(c => string.IsNullOrWhiteSpace(c?.View) || string.IsNullOrWhiteSpace(c.Value) || string.IsNullOrWhiteSpace(c.Column?.By) ||
                     c.Rows is not { Count: > 0 } || c.Rows.Any(r => string.IsNullOrWhiteSpace(r?.By))) ||
-                levels.Any(l => string.IsNullOrWhiteSpace(l?.Relation) ||
+                levels.Concat(lists.SelectMany(l => l.Levels ?? [])).Any(l => string.IsNullOrWhiteSpace(l?.Relation) ||
                     (l.HeaderFields ?? []).Any(f => string.IsNullOrWhiteSpace(f?.Expression)) ||
                     (l.Columns ?? []).Any(c => string.IsNullOrWhiteSpace(c?.Expression))))
                 return null;
@@ -230,13 +236,17 @@ Expression rules (DevExpress criteria language):
                 Parameter = string.IsNullOrWhiteSpace(spec.Parameter?.Column) ? null : spec.Parameter,
                 Omitted = (spec.Omitted ?? []).Where(o => !string.IsNullOrWhiteSpace(o)).ToList(),
                 MasterFields = masterFields,
-                Levels = levels.Select(l => l with
-                {
-                    HeaderFields = l.HeaderFields ?? [],
-                    Columns = (l.Columns ?? []).Select(c => c with { Header = c.Header ?? "" }).ToList(),
-                }).ToList(),
-                Totals = totals.Select(t => t with { Label = t.Label ?? "" }).ToList(),
+                Levels = Filled(levels),
+                Totals = Labelled(totals),
+                Lists = lists.Select(l => l with { Levels = Filled(l.Levels ?? []), Totals = Labelled(l.Totals ?? []) }).ToList(),
             };
+
+            static List<LevelSpec> Filled(List<LevelSpec> levels) => levels.Select(l => l with
+            {
+                HeaderFields = l.HeaderFields ?? [],
+                Columns = (l.Columns ?? []).Select(c => c with { Header = c.Header ?? "" }).ToList(),
+            }).ToList();
+            static List<TotalSpec> Labelled(List<TotalSpec> totals) => totals.Select(t => t with { Label = t.Label ?? "" }).ToList();
         }
 
         public static XtraReport BuildReport(ReportSpec spec, SchemaInfo schema,
@@ -262,10 +272,11 @@ Expression rules (DevExpress criteria language):
         private static XtraReport Build(ReportSpec spec, SchemaInfo schema,
             string connectionName, DataConnectionParametersBase connectionParams, float PageWidth)
         {
-            // Models also put the table on a middle level and leave the innermost one without columns,
-            // which printed no rows at all. The empty levels go; ResolveLevels adds what is needed.
-            var tableLevel = spec.Levels.FindLastIndex(l => l.Columns.Count > 0);
-            if (tableLevel >= 0) spec = spec with { Levels = spec.Levels.Take(tableLevel + 1).ToList() };
+            // The report's own levels are the first list, the one without a title.
+            var lists = (spec.Lists ?? []).ToList();
+            if (spec.Levels.Count > 0) lists.Insert(0, new ListSpec(null, spec.Levels, spec.Totals));
+            else if (lists.Count > 0 && spec.Totals.Count > 0)
+                throw new InvalidOperationException("With \"lists\", a total belongs in the \"totals\" of the list it adds up; the report's own \"totals\" must be [].");
 
             var dataSource = SchemaSqlDataSourceFactory.Create(schema, connectionName, connectionParams);
             var report = new XtraReport { DataSource = dataSource, DataMember = spec.MasterView };
@@ -295,8 +306,8 @@ Expression rules (DevExpress criteria language):
             // A chart or cross tab between the rows breaks a table.
             var chartPerRow = (spec.Charts ?? []).Select(c => c.Per).Concat((spec.CrossTabs ?? []).Select(c => c.Per)).Any(per => !string.IsNullOrWhiteSpace(per));
             // A report of only a chart or cross tab at the end would get a blank page per row.
-            if (spec.Levels.Count == 0 && rootFields.Count == 0 && !chartPerRow) spec = spec with { PagePerMasterRow = false };
-            if (spec.Levels.Count == 0 && !spec.PagePerMasterRow && !chartPerRow && rootFields.Count > 0)
+            if (lists.Count == 0 && rootFields.Count == 0 && !chartPerRow) spec = spec with { PagePerMasterRow = false };
+            if (lists.Count == 0 && !spec.PagePerMasterRow && !chartPerRow && rootFields.Count > 0)
             {
                 var listColumns = rootFields.Select(AsColumn).ToList();
                 var listHeader = new GroupHeaderBand { HeightF = 26, Name = "hdr_" + spec.MasterView, RepeatEveryPage = true };
@@ -311,78 +322,19 @@ Expression rules (DevExpress criteria language):
             }
             report.Bands.Add(rootDetail);
 
-            var (levels, totals) = ResolveLevels(spec, relations, columns, SchemaSqlDataSourceFactory.BuildCollectionRelations(schema));
-
-            // Levels that print nothing themselves do not split the table: its header goes above them.
-            var headerLevel = levels.Count - 1;
-            while (headerLevel > 0 && levels[headerLevel - 1].Level.HeaderFields.Count == 0) headerLevel--;
-
-            // One DetailReportBand per level, each NESTED in the previous one. A single band with the
-            // full path iterates only the FIRST row of an intermediate level, so every other order of a
-            // customer vanished without a warning (RPT-018). DataMember is the absolute path from the
-            // master view, also for a nested band; the explicit DataSource is needed on every band,
-            // without it only the first detail row prints.
-            var bands = new List<DetailReportBand>();
-            var path = spec.MasterView;
-            for (int i = 0; i < levels.Count; i++)
-            {
-                var level = levels[i].Level;
-                path += "." + level.Relation;
-                var band = new DetailReportBand
-                {
-                    Name = "level_" + level.Relation,
-                    DataSource = report.DataSource,
-                    DataMember = path,
-                };
-                // A row without children prints nothing here, not one blank child row.
-                band.ReportPrintOptions.PrintOnEmptyDataSource = false;
-
-                var tableColumns = levels[^1].Level.Columns;
-                if (i == headerLevel && tableColumns.Count > 0)
-                {
-                    var columnsHeader = new GroupHeaderBand { HeightF = 26, Name = "hdr_" + level.Relation };
-                    columnsHeader.Controls.Add(BuildRow(tableColumns, PageWidth, isHeader: true));
-                    band.Bands.Add(columnsHeader);
-                }
-
-                if (i < levels.Count - 1)
-                {
-                    band.Bands.Add(FieldsBand(level.HeaderFields, PageWidth));
-                }
-                else
-                {
-                    // ponytail: the innermost level's headerFields have no band to live in (its rows ARE
-                    // the table) — the prompt forbids them; if a model still emits them they are dropped.
-                    var detail = new DetailBand { HeightF = tableColumns.Count > 0 ? 24 : 0 };
-                    if (tableColumns.Count > 0) detail.Controls.Add(BuildRow(tableColumns, PageWidth, isHeader: false));
-                    band.Bands.Add(detail);
-                }
-                (bands.Count > 0 ? bands[^1].Bands : report.Bands).Add(band);
-                bands.Add(band);
-            }
-
             // The views the report reads; the others leave the data source below (RPT-022).
             var views = new HashSet<string> { spec.MasterView };
             var readsParentRow = false;
             foreach (var field in rootFields) Use(field.Expression, spec.MasterView);
-            foreach (var (level, entity) in levels)
-            {
-                views.Add(entity);
-                foreach (var expression in level.HeaderFields.Select(f => f.Expression).Concat(level.Columns.Select(c => c.Expression)))
-                    Use(expression, entity);
-            }
 
-            // A total per row of level N (-1 is the master row) sits in the footer of the band below it.
-            if (levels.Count > 0)
-                foreach (var group in totals.GroupBy(t => OwnerLevel(t, spec, levels)))
-                {
-                    var rows = group.Select(t => t with { Expression = TotalExpression(t.Expression, group.Key, spec.MasterView, levels, relations) }).ToList();
-                    foreach (var total in rows) Use(total.Expression, levels[group.Key + 1].Entity);
-                    bands[group.Key + 1].Bands.Add(TotalsBand(new GroupFooterBand(), rows, PageWidth));
-                }
-            else if (totals.Count > 0)
+            var collections = SchemaSqlDataSourceFactory.BuildCollectionRelations(schema);
+            var listEntities = new List<List<string>>();
+            foreach (var list in lists) listEntities.Add(AddList(list, number: listEntities.Count + 1));
+
+            if (lists.Count == 0 && spec.Totals.Count > 0)
             {
                 // No level to total per: the totals cover all master rows.
+                var (_, totals) = ResolveLevels(spec, relations, columns, collections);
                 if (totals.FirstOrDefault(t => !string.IsNullOrWhiteSpace(t.Per) && t.Per != spec.MasterView) is TotalSpec unknown)
                     throw new InvalidOperationException($"Total '{unknown.Label}': \"per\" is '{unknown.Per}', but the report has no levels.");
                 foreach (var total in totals) Use(total.Expression, spec.MasterView);
@@ -394,11 +346,100 @@ Expression rules (DevExpress criteria language):
                 rootDetail.PageBreak = PageBreak.BeforeBandExceptFirstEntry;
 
             if (!readsParentRow) SchemaSqlDataSourceFactory.KeepOnly(dataSource, views);
-            var levelEntities = levels.Select(l => l.Entity).ToList();
-            ChartBuilder.Add(report, schema, spec, levelEntities, PageWidth);
-            CrossTabBuilder.Add(report, schema, spec, levelEntities, PageWidth);
+            ChartBuilder.Add(report, schema, spec, listEntities, PageWidth);
+            CrossTabBuilder.Add(report, schema, spec, listEntities, PageWidth);
             SchemaSqlDataSourceFactory.SelectMasterRows(report, schema, spec.Filter, spec.Parameter);
             return report;
+
+            // The bands of one list, below those of the lists before it; returns the entities of its levels.
+            List<string> AddList(ListSpec list, int number)
+            {
+                // Models also put the table on a middle level and leave the innermost one without columns,
+                // which printed no rows at all. The empty levels go; ResolveLevels adds what is needed.
+                var tableLevel = list.Levels.FindLastIndex(l => l.Columns.Count > 0);
+                if (tableLevel < 0 && list.Levels.SkipLast(1).All(l => l.HeaderFields.Count == 0))
+                    throw new InvalidOperationException($"The list {(string.IsNullOrWhiteSpace(list.Title) ? "" : $"'{list.Title}' ")}prints nothing: its innermost level needs \"columns\".");
+                var part = spec with { Levels = tableLevel < 0 ? list.Levels : list.Levels.Take(tableLevel + 1).ToList(), Totals = list.Totals };
+                var (levels, totals) = ResolveLevels(part, relations, columns, collections);
+                var suffix = number == 1 ? "" : "_" + number; // two lists can read the same relation
+
+                // Levels that print nothing themselves do not split the table: its header goes above them.
+                var headerLevel = levels.Count - 1;
+                while (headerLevel > 0 && levels[headerLevel - 1].Level.HeaderFields.Count == 0) headerLevel--;
+
+                // One DetailReportBand per level, each NESTED in the previous one. A single band with the
+                // full path iterates only the FIRST row of an intermediate level, so every other order of a
+                // customer vanished without a warning (RPT-018). DataMember is the absolute path from the
+                // master view, also for a nested band; the explicit DataSource is needed on every band,
+                // without it only the first detail row prints.
+                var bands = new List<DetailReportBand>();
+                var path = spec.MasterView;
+                for (int i = 0; i < levels.Count; i++)
+                {
+                    var level = levels[i].Level;
+                    path += "." + level.Relation;
+                    var band = new DetailReportBand
+                    {
+                        Name = "level_" + level.Relation + suffix,
+                        DataSource = report.DataSource,
+                        DataMember = path,
+                    };
+                    // A row without children prints nothing here, not one blank child row.
+                    band.ReportPrintOptions.PrintOnEmptyDataSource = false;
+
+                    var hasTitle = !string.IsNullOrWhiteSpace(list.Title);
+                    if (i == 0 && (hasTitle || number > 1))
+                    {
+                        // Above the column headers (a higher level is further out), and not alone at the bottom of a page.
+                        var title = new GroupHeaderBand { Name = "title_" + level.Relation + suffix, HeightF = hasTitle ? 34 : 12, Level = 1, GroupUnion = GroupUnion.WithFirstDetail };
+                        if (hasTitle) title.Controls.Add(new XRLabel { Text = list.Title, WidthF = PageWidth, HeightF = 22, TopF = 10, Font = new Font("Segoe UI", 11, FontStyle.Bold) });
+                        band.Bands.Add(title);
+                    }
+
+                    var tableColumns = levels[^1].Level.Columns;
+                    if (i == headerLevel && tableColumns.Count > 0)
+                    {
+                        var columnsHeader = new GroupHeaderBand { HeightF = 26, Name = "hdr_" + level.Relation + suffix };
+                        if (lists.Count > 1) columnsHeader.GroupUnion = GroupUnion.WithFirstDetail;
+                        columnsHeader.Controls.Add(BuildRow(tableColumns, PageWidth, isHeader: true));
+                        band.Bands.Add(columnsHeader);
+                    }
+
+                    if (i < levels.Count - 1)
+                    {
+                        var fields = FieldsBand(level.HeaderFields, PageWidth);
+                        // A row that prints nothing does not hold the title; with the rows below it, it does.
+                        fields.KeepTogetherWithDetailReports = lists.Count > 1;
+                        band.Bands.Add(fields);
+                    }
+                    else
+                    {
+                        // ponytail: the innermost level's headerFields have no band to live in (its rows ARE
+                        // the table) — the prompt forbids them; if a model still emits them they are dropped.
+                        var detail = new DetailBand { HeightF = tableColumns.Count > 0 ? 24 : 0 };
+                        if (tableColumns.Count > 0) detail.Controls.Add(BuildRow(tableColumns, PageWidth, isHeader: false));
+                        band.Bands.Add(detail);
+                    }
+                    (bands.Count > 0 ? bands[^1].Bands : report.Bands).Add(band);
+                    bands.Add(band);
+                }
+
+                foreach (var (level, entity) in levels)
+                {
+                    views.Add(entity);
+                    foreach (var expression in level.HeaderFields.Select(f => f.Expression).Concat(level.Columns.Select(c => c.Expression)))
+                        Use(expression, entity);
+                }
+
+                // A total per row of level N (-1 is the master row) sits in the footer of the band below it.
+                foreach (var group in totals.GroupBy(t => OwnerLevel(t, part, levels)))
+                {
+                    var rows = group.Select(t => t with { Expression = TotalExpression(t.Expression, group.Key, spec.MasterView, levels, relations) }).ToList();
+                    foreach (var total in rows) Use(total.Expression, levels[group.Key + 1].Entity);
+                    bands[group.Key + 1].Bands.Add(TotalsBand(new GroupFooterBand(), rows, PageWidth));
+                }
+                return levels.Select(l => l.Entity).ToList();
+            }
 
             void Use(string expression, string entity)
             {

@@ -16,7 +16,7 @@ namespace XafAIReportDesigner.Module.Services
         private const float ChartHeight = 280;
         private const int MaxCategories = 15; // the rest becomes one "Other" bar or slice
 
-        public static void Add(XtraReport report, SchemaInfo schema, ReportSpec spec, List<string> levelEntities, float pageWidth)
+        public static void Add(XtraReport report, SchemaInfo schema, ReportSpec spec, List<List<string>> listEntities, float pageWidth)
         {
             var dataSource = (SqlDataSource)report.DataSource;
             var number = 0;
@@ -33,7 +33,7 @@ namespace XafAIReportDesigner.Module.Services
                     _ => throw new InvalidOperationException($"{what}: the type '{chart.Type}' is not bar, line or pie."),
                 };
                 var (query, function, periods) = ViewQuery.Build(what, name, chart.Per, chart.View, chart.Value,
-                    [("Argument", new SplitSpec(chart.By, chart.Period, null))], numbersAsText: true, schema, spec.MasterView, levelEntities);
+                    [("Argument", new SplitSpec(chart.By, chart.Period, null))], numbersAsText: true, schema, spec.MasterView, listEntities);
                 if (type == ViewType.Pie && function == Aggregate.Avg)
                     throw new InvalidOperationException($"{what}: a pie shows the parts of a whole, which averages are not. Use a bar chart.");
 

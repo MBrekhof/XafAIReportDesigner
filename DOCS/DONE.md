@@ -1,5 +1,12 @@
 # Done
 
+#### RPT-029: Several lists under each record, below each other (ID: 3636)
+
+Completed 2026-12-19 (commit 8e0ef96). A report can have several lists per main record, each with a title,
+its own levels and its own totals, with Generate and with Modify via AI. One-list reports are built as
+before, except that a list that would print nothing is refused. `poc/nesting-check.cs` compares the rows
+and totals of every list with the database. Martin tested it.
+
 #### RPT-028: Cross tabs in generated reports (ID: 3635)
 
 Completed 2026-12-19 (commit 4b44b56). One sum, count or average, one or two fields down the side, one across

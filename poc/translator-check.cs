@@ -253,6 +253,30 @@ void ParameterEdit(string column, string what, bool edited, Action<(DevExpress.X
 var chatty = ReportSpecTranslator.ParseSpec("""Here it is: ```json {"masterView":"Orders","filter":" ","omitted":["sorting",""]} ``` Enjoy.""");
 Assert(chatty is { MasterView: "Orders", Filter: null, Omitted: ["sorting"] }, "ParseSpec ignores text around the JSON and empty entries", []);
 
+// 10. RPT-029: several lists under each master row.
+const string TwoLists = """
+    {"masterView":"Employees","pagePerMasterRow":false,"masterFields":[{"expression":"[LastName]"}],"levels":[],"totals":[],"lists":[
+      {"title":"Orders","levels":[{"relation":"EmployeesOrders","columns":[{"expression":"[OrderDate]","header":"Date"}]}],"totals":[{"label":"Number","expression":"Count()","per":"Employees"}]},
+      {"title":"Items","levels":[{"relation":"EmployeesOrders","columns":[{"expression":"[OrdersOrderItems].[Quantity]","header":"Quantity"}]}]}]}
+    """;
+var two = ReportSpecTranslator.ParseSpec(TwoLists)!;
+var twoReport = ReportSpecTranslator.BuildReport(two, schema, "X", conn);
+Assert(Issues(two).Count == 0, "two lists give no issue", Issues(two));
+Assert(twoReport.Bands.OfType<DetailReportBand>().Select(b => b.DataMember).SequenceEqual(["Employees.EmployeesOrders", "Employees.EmployeesOrders"]), "two lists over the same relation are two bands side by side", []);
+var bandNames = twoReport.AllControls<Band>().Select(b => b.Name).Where(b => b != "").ToList();
+Assert(bandNames.Distinct().Count() == bandNames.Count, "their bands have different names", bandNames);
+Assert(twoReport.Bands.OfType<DetailReportBand>().Last().Bands.OfType<DetailReportBand>().Single().DataMember == "Employees.EmployeesOrders.OrdersOrderItems", "a list gets its missing level too", []);
+Assert(twoReport.Bands.OfType<DetailBand>().Single().Controls.OfType<XRTable>().Count() == 0, "with lists the master fields are not a table", []);
+Assert(ReportSpecTranslator.ParseSpec(System.Text.Json.JsonSerializer.Serialize(two))!.Lists!.Count == 2, "the stored spec keeps the lists", []);
+Assert(ReportSpecTranslator.ParseSpec("""{"masterView":"Employees","lists":[null]}""") == null
+    && ReportSpecTranslator.ParseSpec("""{"masterView":"Employees","lists":[{"levels":[{"columns":[]}]}]}""") == null
+    && ReportSpecTranslator.ParseSpec("""{"masterView":"Employees","lists":[{"totals":[{"label":"x"}]}]}""") == null, "ParseSpec fails the roll on a malformed list", []);
+Fails(two with { Totals = [new TotalSpec("Number", "Count()", null, "Employees")] }, "the list it adds up");
+Fails(two with { Lists = [new ListSpec("Empty", [], [])] }, "'Empty' prints nothing");
+Fails(two with { Lists = [new ListSpec("Fields", [new LevelSpec("EmployeesOrders", [new FieldSpec("[OrderDate]", null, null)], [])], [])] }, "'Fields' prints nothing");
+Assert(Issues(two with { Lists = [two.Lists![0], new ListSpec("Bad", [new LevelSpec("EmployeesOrders", [], [new ColumnSpec("[Nope]", "x", null, false)])], [])] }).Any(i => i.Contains("'Nope'")),
+    "an unknown field in the second list is reported", []);
+
 void Fails(ReportSpec s, string message)
 {
     try { ReportSpecTranslator.BuildReport(s, schema, "X", conn); }

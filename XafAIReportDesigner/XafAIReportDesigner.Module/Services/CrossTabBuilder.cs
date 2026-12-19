@@ -19,7 +19,7 @@ namespace XafAIReportDesigner.Module.Services
         private const float ValueWidth = 58; // twelve months, a total and two row fields fit on a landscape page
         private const float RowHeight = 20;
 
-        public static void Add(XtraReport report, SchemaInfo schema, ReportSpec spec, List<string> levelEntities, float pageWidth)
+        public static void Add(XtraReport report, SchemaInfo schema, ReportSpec spec, List<List<string>> listEntities, float pageWidth)
         {
             var dataSource = (SqlDataSource)report.DataSource;
             var number = 0;
@@ -31,7 +31,7 @@ namespace XafAIReportDesigner.Module.Services
                 if (crossTab.Rows.Count is not (1 or 2)) throw new InvalidOperationException($"{what}: \"rows\" must have one or two fields, not {crossTab.Rows.Count}.");
                 var splits = crossTab.Rows.Select((row, i) => ("Row" + (i + 1), row)).Append(("Column", crossTab.Column)).ToList();
                 var (query, function, periods) = ViewQuery.Build(what, name, crossTab.Per, crossTab.View, crossTab.Value, splits,
-                    numbersAsText: false, schema, spec.MasterView, levelEntities);
+                    numbersAsText: false, schema, spec.MasterView, listEntities);
 
                 // Not the report's own title once more.
                 var title = new XRLabel { Text = crossTab.Title == spec.Title ? "" : crossTab.Title, WidthF = pageWidth, HeightF = 22, TopF = 10, Font = new Font("Segoe UI", 11, FontStyle.Bold) };

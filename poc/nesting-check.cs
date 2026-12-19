@@ -141,6 +141,88 @@ foreach (var (filter, sql) in new[]
     using (var report = ReportSpecTranslator.BuildReport(orderList with { Filter = filter }, schema, "nesting-check", parameters))
         Equal(Scalar($"SELECT count(*) FROM \"Orders\" WHERE {sql}"), Count(Print(report), "LISTROW"), $"filter {filter}");
 
+// RPT-029: several lists under each employee, below each other, each with its own rows and totals.
+// The orders come twice: as a list of their own, and as the level above the items.
+List<LevelSpec> itemLevels = [new("EmployeesOrders", [], []), new("OrdersOrderItems", [], [new ColumnSpec("'ITEMROW'", "Item", null, false), new ColumnSpec("[Quantity]", "Quantity", null, true)])];
+var lists = new ReportSpec("Lists", "Employees", true, [new FieldSpec("'MASTERROW' + [LastName]", null, null)], [], [], Lists:
+[
+    new ListSpec("TITLEORDERS", [new("EmployeesOrders", [], [new ColumnSpec("'ORDERROW' + [ShipCity]", "Order", null, false)])],
+        [new TotalSpec("", "Count()", "ORDERS{0:0.0000}", "Employees"), new TotalSpec("", "Sum([Freight])", "FREIGHT{0:0.0000}", "Employees")]),
+    new ListSpec("TITLETERRITORIES", [new("EmployeesEmployeeTerritories", [], [new ColumnSpec("'AREAROW' + [EmployeeTerritoriesTerritories].[Name]", "Area", null, false)])],
+        [new TotalSpec("", "Count()", "AREAS{0:0.0000}")]),
+    new ListSpec("TITLEITEMS", itemLevels, [new TotalSpec("", $"Sum({Amount})", "AMOUNT{0:0.0000}", "Employees")]),
+]);
+using (var built = ReportSpecTranslator.BuildReport(lists, schema, "nesting-check", parameters))
+using (var layout = new MemoryStream())
+using (var loaded = new DevExpress.XtraReports.UI.XtraReport())
+{
+    var issues = SchemaSqlDataSourceFactory.ValidateBindings(built, schema);
+    Equal(0, issues.Count, "lists: no issues " + string.Join("\n", issues));
+    ReportSpecTranslator.AttachSpec(built, "{}", "p");
+    built.SaveLayoutToXml(layout);
+    layout.Position = 0;
+    loaded.LoadLayoutFromXml(layout);
+    Equal(0, ReportSpecTranslator.HasManualEdits(loaded) ? 1 : 0, "lists: save and load is not a manual edit");
+    ((DevExpress.DataAccess.Sql.SqlDataSource)loaded.DataSource).ConnectionParameters = parameters;
+    foreach (var bands in loaded.AllControls<DevExpress.XtraReports.UI.DetailReportBand>()) bands.DataSource = loaded.DataSource;
+    foreach (var report in new[] { built, loaded })
+    {
+        var name = report == built ? "lists" : "lists, after save and load";
+        var text = Print(report);
+        // Per employee, so that a row under the wrong employee or in the wrong list counts as an error.
+        var blocks = Regex.Split(text, "MASTERROW").Skip(1).ToList();
+        Equal(Scalar("""SELECT count(*) FROM "Employees" """), blocks.Count, $"{name}: one block per employee");
+        foreach (var block in blocks)
+        {
+            var employee = Regex.Match(block, @"^[^\r\n\t"",]+").Value.Trim();
+            var where = $"""WHERE e."LastName" = '{employee.Replace("'", "''")}'""";
+            var orders = Scalar($"""SELECT count(*) FROM "Employees" e JOIN "Orders" o ON o."EmployeeId" = e."ID" {where}""");
+            var areas = Scalar($"""SELECT count(*) FROM "Employees" e JOIN "EmployeeTerritories" t ON t."EmployeeId" = e."ID" {where}""");
+            var items = Scalar($"""SELECT count(*) FROM "Employees" e JOIN "Orders" o ON o."EmployeeId" = e."ID" JOIN "OrderItems" i ON i."OrderId" = o."ID" {where}""");
+            Equal(orders, Count(block, "ORDERROW"), $"{name}: orders of {employee}");
+            Equal(areas, Count(block, "AREAROW"), $"{name}: territories of {employee}");
+            Equal(items, Count(block, "ITEMROW"), $"{name}: items of {employee}");
+            // A list without rows prints nothing, its title included; the others print in the order of the spec.
+            string[] expected = [.. Enumerable.Repeat("TITLEORDERS", orders > 0 ? 1 : 0), .. Enumerable.Repeat("ORDERROW", orders), .. Enumerable.Repeat("TITLETERRITORIES", areas > 0 ? 1 : 0),
+                .. Enumerable.Repeat("AREAROW", areas), .. Enumerable.Repeat("TITLEITEMS", orders > 0 ? 1 : 0), .. Enumerable.Repeat("ITEMROW", items)];
+            Equal(1, Regex.Matches(block, "TITLE[A-Z]+|[A-Z]+ROW").Select(m => m.Value).SequenceEqual(expected) ? 1 : 0, $"{name}: {employee}: each list whole, in order");
+        }
+        Amounts("""SELECT count(*) FROM "Orders" WHERE "EmployeeId" IS NOT NULL GROUP BY "EmployeeId" """, text, "ORDERS", $"{name}: number of orders per employee");
+        Amounts("""SELECT sum("Freight") FROM "Orders" WHERE "EmployeeId" IS NOT NULL GROUP BY "EmployeeId" """, text, "FREIGHT", $"{name}: freight per employee");
+        Amounts("""SELECT count(*) FROM "EmployeeTerritories" GROUP BY "EmployeeId" """, text, "AREAS", $"{name}: number of territories per employee");
+        Amounts($"""SELECT sum({SqlAmount}) FROM "Orders" o JOIN "OrderItems" i ON i."OrderId" = o."ID" WHERE o."EmployeeId" IS NOT NULL GROUP BY o."EmployeeId" """, text, "AMOUNT", $"{name}: amount per employee");
+    }
+    if (args.Length > 1) built.ExportToPdf(args[1]);
+}
+// Without page breaks the lists start anywhere on a page: no title may stand alone at the bottom.
+for (var blank = 0; blank < 12; blank++)
+    using (var report = ReportSpecTranslator.BuildReport(lists with { PagePerMasterRow = false, MasterFields = [.. lists.MasterFields, .. Enumerable.Range(0, blank).Select(n => new FieldSpec($"'line {n}'", null, null))] }, schema, "nesting-check", parameters))
+    {
+        report.CreateDocument();
+        var alone = report.Pages.Cast<Page>().Count(page =>
+        {
+            var texts = Texts(page).ToList();
+            return new[] { ("TITLEORDERS", "ORDERROW"), ("TITLETERRITORIES", "AREAROW"), ("TITLEITEMS", "ITEMROW") }.Any(p => texts.LastIndexOf(p.Item1) > texts.FindLastIndex(t => t.StartsWith(p.Item2)));
+        });
+        Equal(0, alone, $"lists, {blank} extra lines: pages with a title and no row below it");
+    }
+// Some invoices have no orders: both lists stay away there, with their titles.
+var invoiceLists = new ReportSpec("Lists", "Invoices", true, [new FieldSpec("'MASTERROW'", null, null)], [], [], Lists:
+    [new ListSpec("TITLEORDERS", [new("InvoicesOrders", [], [new ColumnSpec("'ORDERROW'", "Order", null, false)])], []), new ListSpec("TITLEITEMS", twoLevels, [])]);
+using (var report = ReportSpecTranslator.BuildReport(invoiceLists, schema, "nesting-check", parameters))
+{
+    var text = Print(report);
+    var withOrders = Scalar("""SELECT count(DISTINCT "InvoiceId") FROM "Orders" """);
+    Equal(Scalar("""SELECT count(*) FROM "Invoices" """), Count(text, "MASTERROW"), "invoice lists: every invoice printed");
+    Equal(withOrders, Count(text, "TITLEORDERS"), "invoice lists: a title only where the list has rows");
+    Equal(withOrders, Count(text, "TITLEITEMS"), "invoice lists: also for the second list");
+    Equal(Scalar("""SELECT count(*) FROM "Orders" WHERE "InvoiceId" IS NOT NULL"""), Count(text, "ORDERROW"), "invoice lists: every order printed");
+    Equal(itemsPerInvoice, Count(text, "ITEMROW"), "invoice lists: every item printed");
+}
+// A chart finds its way up through the list that has its view.
+using (var report = ReportSpecTranslator.BuildReport(lists with { Charts = [new ChartSpec("bar", "Revenue", "Employees", "OrderItems", $"Sum({Amount})", "[OrderItemsProducts].[Name]", null, null)] }, schema, "nesting-check", parameters))
+    Equal(0, SchemaSqlDataSourceFactory.ValidateBindings(report, schema).Count, "lists with a chart under them");
+
 Console.WriteLine("nesting-check: all assertions passed");
 return 0;
 
@@ -186,11 +268,13 @@ void Amounts(string sql, string text, string tag, string what)
     Environment.Exit(1);
 }
 
-static bool HasText(Page page, string text)
+static bool HasText(Page page, string text) => Texts(page).Contains(text);
+
+// In the order they were printed.
+static IEnumerable<string> Texts(Page page)
 {
     var bricks = new DevExpress.XtraPrinting.Native.NestedBrickIterator(page.InnerBricks);
-    while (bricks.MoveNext()) if (bricks.CurrentBrick is VisualBrick brick && brick.Text == text) return true;
-    return false;
+    while (bricks.MoveNext()) if (bricks.CurrentBrick is VisualBrick { Text: string text }) yield return text;
 }
 
 static string Print(DevExpress.XtraReports.UI.XtraReport report)
