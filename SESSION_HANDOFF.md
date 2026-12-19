@@ -32,4 +32,4 @@ No open work from this session. Nothing was changed in WLNCentral; that goes thr
 - The designer's error list shows one message (XRE021) on a product name in a table, also without charts. It is harmless.
 - Reports with five or more fields per order that were made before RPT-026 still count as edited by hand, so Modify saves its result beside them.
 - The test data has invoices with orders of several customers. The benchmark does not check which customer an invoice shows.
-- Text such as "snabbköp" in the development database is stored with broken accents. `seed-postgres.sql` itself is fine, so the import went wrong, probably by piping the file through PowerShell.
+- The development database was re-seeded on 2026-12-19: the accents are right now, and it holds no saved reports. Seed it the way the README says; piping the file through PowerShell probably broke the accents before.
