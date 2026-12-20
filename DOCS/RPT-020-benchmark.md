@@ -64,6 +64,33 @@ It was right in all 20 benchmark runs, is about as fast as gpt-5.4-mini, and cos
 - **Modify:** five kinds of change, 8 runs each: the change was made and the rest left alone in 40 of 40 runs, the same as gpt-5.4-mini.
 - **"Fix Issues with AI"** stays on gpt-5.4-mini, fixed in the code of both hosts. It calls tools, which OpenAI refuses for gpt-6 models on the Chat Completions API at their default settings: with gpt-6.2-sol the web designer showed "Internal Server Error". A separate test call showed that gpt-6.1-terra and gpt-6-luna accept tools there with reasoning effort "none"; gpt-6.2-sol has no such setting. The apps do not set it, and whether the feature works well that way was not tested.
 
+## Mistral (RPT-030)
+
+**Mistral is good enough, and mistral-5-flash is the one to use.** The question was whether Mistral can serve customers who want an EU provider. The bar was the score of claude-opus-5-5: 20 of 20 reports and 48 of 48 reports with the total that was asked for at the right level. All three models reached it. Measured on 2026-12-20, our pipeline only, with the default settings (the benchmark sets the temperature to 1, as for the other models), through the chat client of the apps (`AIModels`).
+
+| Model | Report | Seconds | Tokens | Cost per report | Correct |
+|---|---|---|---|---|---|
+| mistral-large-4 | invoice | 15-50 | 5,600-7,600 | $0.009 | 10 of 10 |
+| mistral-large-4 | customers | 8-26 | 5,000-6,200 | $0.007 | 10 of 10 |
+| mistral-5-flash | invoice | 7-18 | 5,300-6,800 | $0.002 | 10 of 10 |
+| mistral-5-flash | customers | 4-5 | 4,600-4,900 | $0.001 | 10 of 10 |
+| mistral-5-nano | invoice | 6-18 | 5,300-8,200 | $0.001 | 10 of 10 |
+| mistral-5-nano | customers | 3-6 | 4,700-5,300 | $0.001 | 10 of 10 |
+
+The costs are calculated from the tokens and Mistral's list prices of that day plus 10% for the EU address.
+
+**The other prompts of `poc/prompt-check.cs`** (charts, cross tabs, several lists; 13 prompts, 8 runs each, read by hand). claude-opus-5-5 had every prompt as expected in 8 of 8 runs (RPT-029). The Mistral models differed here:
+
+- **mistral-5-flash:** nothing wrong or missing without saying so. Once it drew a plain line chart where it should have left out a chart that compares two years; it did say that the comparison was left out.
+- **mistral-5-nano:** once it split the revenue by the country of shipment instead of the country of the customer, without a warning. It left out a list of suppliers in 2 of 8 runs and a cross tab in 2 of 8, and said so. In 11 of the 104 runs the first attempt had a wrong relation name and it needed a second one.
+- **mistral-large-4:** in 3 of 8 runs it put the suppliers under each product instead of in their own list. In 3 of 8 runs it made a second list per customer instead of per order without saying so. In 4 of 8 runs it drew the plain line chart described above. Once it split by shipping date instead of order date, without a warning. One of the 48 reports with totals also had a subtotal per product that was not asked for; the total that was asked for was right, so it counts as right.
+
+When asked for quantity and revenue side by side, all three often made two cross tabs below each other. That is fine: nothing is missing.
+
+**EU processing.** Mistral's documentation says that its standard address, `api.mistral.ai`, does not commit to a location. `api.eu.mistral.ai` does, for requests and answers, at 10% extra. Account data, usage figures and other operational data may still be handled elsewhere. `AIModels` always uses the EU address, and all three models are available there.
+
+**Not tested:** Modify via AI, "Fix Issues with AI", and lower reasoning settings. Answers were not cut off without an output limit, as Claude's were: a test answer of 3,773 tokens came back whole.
+
 ## The risk in our pipeline: totals at the wrong level
 
 The benchmark also showed how much the model depends on the exact text of our system prompt. A new wording of one unrelated line made gpt-5.4-mini print the invoice totals per order in 12 of 15 runs, with no warning. Other prompts already failed before that: on six prompts that resemble no example in the system prompt (`poc/prompt-check.cs`), a total for the main record was right in 1 of 24 runs.

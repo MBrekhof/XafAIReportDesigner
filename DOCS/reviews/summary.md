@@ -14,3 +14,4 @@
 | RPT-027 | 1 implementation | 0/2/2 | 3 / 1 | 13.6 min, 1,428,540 | not run | A chart of "item amount + order freight" would have counted the freight once per item |
 | RPT-028 | 1 implementation | 0/2/4 | 4 / 1 (1 accepted) | 6.9 min, 837,944 | not run | Two people without a first name would have shared one "(none)" row |
 | RPT-029 | 1 implementation | 0/2/0 | 1 / 1 | 7.4 min, 521,971 | not run | The README said a list without rows never prints its title; through two levels it can |
+| RPT-030 | 1 implementation | 0/1/1 | 1 / 0 (1 accepted) | 2.6 min, 216,787 | not run | The documents did not say how a report with an extra subtotal is counted |

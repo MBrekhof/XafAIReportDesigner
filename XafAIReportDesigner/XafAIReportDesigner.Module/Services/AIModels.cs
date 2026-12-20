@@ -1,5 +1,6 @@
 #nullable enable
 using LlmTornado;
+using LlmTornado.Chat.Models;
 using LlmTornado.Code;
 using LlmTornado.Microsoft.Extensions.AI;
 using Microsoft.Extensions.AI;
@@ -12,11 +13,11 @@ namespace XafAIReportDesigner.Module.Services
     /// </summary>
     public sealed class AIModels
     {
-        private readonly string? _anthropicKey, _openAiKey;
+        private readonly string? _anthropicKey, _openAiKey, _mistralKey;
 
-        public AIModels(string? anthropicKey, string? openAiKey, string? defaultModel)
+        public AIModels(string? anthropicKey, string? openAiKey, string? defaultModel, string? mistralKey = null)
         {
-            (_anthropicKey, _openAiKey) = (anthropicKey, openAiKey);
+            (_anthropicKey, _openAiKey, _mistralKey) = (anthropicKey, openAiKey, mistralKey);
             Default = string.IsNullOrWhiteSpace(defaultModel) ? "claude-opus-5-5" : defaultModel;
             Key(Default); // a missing key must stop the start of the app, not the first report
             string[] known = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6-luna", "gpt-6.2-sol", "gpt-5.4-mini"];
@@ -30,6 +31,10 @@ namespace XafAIReportDesigner.Module.Services
 
         public IChatClient CreateChatClient(string model)
         {
+            // Only Mistral's EU address promises that the data is processed in the EU; the default one does not.
+            if (IsMistral(model))
+                return new TornadoApi(new Uri("https://api.eu.mistral.ai"), Key(model), LLmProviders.Mistral)
+                    .AsChatClient(new ChatModel(model, LLmProviders.Mistral));
             var provider = IsClaude(model) ? LLmProviders.Anthropic : LLmProviders.OpenAi;
             var client = new TornadoApi([new ProviderAuthentication(provider, Key(model))]).AsChatClient(model);
             if (!IsClaude(model)) return client;
@@ -57,12 +62,17 @@ namespace XafAIReportDesigner.Module.Services
 
         private static bool IsClaude(string model) => model.StartsWith("claude-", StringComparison.OrdinalIgnoreCase);
 
-        private bool HasKey(string model) => !string.IsNullOrWhiteSpace(IsClaude(model) ? _anthropicKey : _openAiKey);
+        private static bool IsMistral(string model) => model.StartsWith("mistral-", StringComparison.OrdinalIgnoreCase);
+
+        private (string Provider, string? Key) KeyOf(string model) =>
+            IsClaude(model) ? ("Anthropic", _anthropicKey) : IsMistral(model) ? ("Mistral", _mistralKey) : ("OpenAI", _openAiKey);
+
+        private bool HasKey(string model) => !string.IsNullOrWhiteSpace(KeyOf(model).Key);
 
         private string Key(string model) => HasKey(model)
-            ? (IsClaude(model) ? _anthropicKey : _openAiKey)!
+            ? KeyOf(model).Key!
             : throw new InvalidOperationException(
-                $"The model {model} needs an API key. Set \"{(IsClaude(model) ? "Anthropic" : "OpenAI")}:ApiKey\" in appsettings.Development.json, " +
+                $"The model {model} needs an API key. Set \"{KeyOf(model).Provider}:ApiKey\" in appsettings.Development.json, " +
                 "or choose another default model with \"AI:GenerateModel\".");
     }
 }

@@ -97,6 +97,8 @@ There is no formal test suite.
   (Claude refuses the schema of "Fix Issues with AI").
   Historical: the removed DX CTP workflow ran ONLY on gpt-5.2 at Temperature 1 — if the DX AI
   integration is ever revisited, start from the DONE.md recipes, not from scratch.
+- Mistral (RPT-030): `AIModels` creates the client, the hosts do not offer it yet (RPT-031). Always
+  `api.eu.mistral.ai`: the standard address does not promise processing in the EU, the reason to use Mistral.
 - ANY edit of `SpecInstructions` can shift unrelated output: one reworded comment moved 12 of 15
   invoice totals to the orders. Run `poc/prompt-check.cs -- 8` and `poc/dx-benchmark.cs` (ours,
   both reports, 10+ runs) after every edit. Naming a language in the prompt makes the model use one.

@@ -1,6 +1,8 @@
-# Session handoff, 2026-12-19
+# Session handoff, 2026-12-20
 
 ## State
+
+RPT-030 (is Mistral good enough?) is measured, on branch `rpt-030-mistral`, not merged. All three models reached the score of claude-opus-5-5; mistral-5-flash is the best choice. Numbers: `README.md` and `DOCS/RPT-020-benchmark.md`. The apps do not offer Mistral yet.
 
 RPT-025, RPT-026, RPT-027 (charts), RPT-028 (cross tabs) and RPT-029 (several lists per record) are on `master`. Martin tested RPT-029; Mistral Vibe reviewed it (`DOCS/reviews/2026-12-19-rpt-029/`).
 
@@ -13,16 +15,21 @@ RPT-025, RPT-026, RPT-027 (charts), RPT-028 (cross tabs) and RPT-029 (several li
 
 ## Next
 
-No open work from this session. Nothing was changed in WLNCentral; that goes through its own board.
+RPT-031: offer Mistral in both hosts. Both must read `Mistral:ApiKey`; until then a Mistral default model stops the start of the app with a message about a setting the hosts do not read. Martin still has to decide what "Fix Issues with AI" does when Mistral is the default model: it always calls Claude or gpt-5.4-mini now. The question is on the card.
+
+Nothing was changed in WLNCentral; that goes through its own board.
 
 ## Not tested
 
+- On Mistral: Modify via AI, "Fix Issues with AI" and lower reasoning settings.
 - Claude tested several lists only in the web app. Martin tested too; which app is not recorded.
 - Claude tested cross tabs only in the web app. Martin tested too; which app is not recorded.
 - "Fix Issues with AI" on Claude gave a suggestion, not a change to apply. gpt-5.4-mini did the same on that error.
 
 ## Watch out
 
+- Mistral: always `api.eu.mistral.ai`. The standard address does not promise processing in the EU.
+- `poc/set-anthropic-key.ps1` is now `poc/set-api-key.ps1`, with `Mistral` after it for the Mistral key.
 - Any change to the system prompt (`SpecInstructions`) can move totals to the wrong level without a warning. Run `dotnet run poc/prompt-check.cs -- 8` and the benchmark afterwards. Both cost credit and need the `xaf-postgres` container.
 - After a change in `ReportSpecTranslator`, run `dotnet run poc/translator-check.cs` and `dotnet run poc/nesting-check.cs`.
 - After a change in `ViewQuery`, `ChartBuilder` or `CrossTabBuilder`, run `dotnet run poc/chart-check.cs` and `dotnet run poc/crosstab-check.cs`. They need the container, no credit.
