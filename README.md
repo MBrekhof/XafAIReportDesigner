@@ -208,3 +208,12 @@ the web app only.
 - EF Core 10.0.16 (entity model) + PostgreSQL (Npgsql 10; report storage is raw Npgsql)
 - LLMTornado + Microsoft.Extensions.AI — the pipeline talks to the model through `IChatClient`;
   `AIModels` sets up Anthropic, OpenAI and Mistral
+
+## License
+
+[MIT](LICENSE) © 2026 Martin Brekhof. This covers the code in this repository only.
+
+DevExpress is not included and is licensed separately: building or running the apps needs your own
+DevExpress license. This project is not a DevExpress product and is not affiliated with or endorsed by
+Developer Express Inc. The other NuGet packages keep their own licenses, and using the AI models is
+subject to the terms of their providers.
