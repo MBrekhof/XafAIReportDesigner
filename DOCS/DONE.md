@@ -1,5 +1,18 @@
 # Done
 
+#### RPT-031: Offer Mistral in both hosts (ID: 3651)
+
+Completed 2026-12-20 (commit adeafdd). Both apps offer mistral-5-flash when `Mistral:ApiKey` is set. With a
+Mistral default model, "Fix Issues with AI" runs on it too; that needed two corrections in `AIModels`.
+Generate and Modify were tested in both apps with only a Mistral key, "Fix Issues with AI" in the web app.
+Martin confirmed it.
+
+#### RPT-030: Measure Mistral through the API on our own pipeline (ID: 3650)
+
+Completed 2026-12-20 (commit 9c3ba13). mistral-large-4, mistral-5-flash and mistral-5-nano all reached the
+score of claude-opus-5-5: 20 of 20 reports and 48 of 48 totals. mistral-5-flash is the best choice. Always
+through `api.eu.mistral.ai`. Numbers: `DOCS/RPT-020-benchmark.md`. Martin confirmed it.
+
 #### RPT-029: Several lists under each record, below each other (ID: 3636)
 
 Completed 2026-12-19 (commit 8e0ef96). A report can have several lists per main record, each with a title,
