@@ -3,8 +3,8 @@
 AI-powered report designer on DevExpress XtraReports 26.2, in two hosts — a **WinForms
 desktop designer** and a **Blazor web designer** — sharing one engine. Reports are generated
 and modified from natural-language prompts against a Northwind-style PostgreSQL data model
-through an **own AI pipeline** (Claude by default, OpenAI and Mistral models too, via LLMTornado; 3 to 10 seconds
-per report) that handles master-detail correctly. DevExpress's own report
+through an **own AI pipeline** (Claude by default, OpenAI and Mistral models too, via LLMTornado; 4 to 8 seconds
+per report with the default model) that handles master-detail correctly. DevExpress's own report
 generation was measured again on 26.2: slower, far more tokens, and a correct invoice report
 only with Claude Opus 5.5 and a workaround (`DOCS/RPT-020-benchmark.md`). One DevExpress AI feature is in use:
 *Fix Issues with AI*.
@@ -96,8 +96,12 @@ operational data outside the EU.
 
 To use only Mistral, set `AI:GenerateModel` to `mistral-5-flash` and leave the other keys empty. Then
 *Generate*, *Modify* and *Fix Issues with AI* all run on it. If another key is set too, the dropdown also offers
-that provider's models. *Fix Issues with AI* is right as often as on Claude, but takes longer when an
-error has no simple repair: 9 to 89 seconds, against 12 to 15.
+that provider's models.
+
+On mistral-5-flash, *Modify* made the change and left the rest alone in 40 of 40 runs. *Fix Issues with AI*
+repaired a misspelled field in 10 of 10 runs. For a misspelled relation it only gives advice, as Claude does, but
+it takes longer: usually 9 to 36 seconds and once 89, against 12 to 15 on Claude. On Mistral it was tested in
+the web app only.
 
 ## Prerequisites
 

@@ -4,7 +4,7 @@
 
 RPT-030 (is Mistral good enough?) is measured and on `master`. All three models reached the score of claude-opus-5-5; mistral-5-flash is the best choice. Numbers: `README.md` and `DOCS/RPT-020-benchmark.md`.
 
-RPT-031 (Mistral in both hosts) is on branch `rpt-031-mistral-in-hosts`. With a Mistral key both apps offer mistral-5-flash. With it as default model, "Fix Issues with AI" runs on it too. Tested with only a Mistral key: Generate and Modify in both apps, "Fix Issues with AI" in the web app.
+RPT-031 (Mistral in both hosts) is on `master`. With a Mistral key both apps offer mistral-5-flash. With it as default model, "Fix Issues with AI" runs on it too. Tested with only a Mistral key: Generate and Modify in both apps, "Fix Issues with AI" in the web app.
 
 RPT-025, RPT-026, RPT-027 (charts), RPT-028 (cross tabs) and RPT-029 (several lists per record) are on `master`. Martin tested RPT-029; Mistral Vibe reviewed it (`DOCS/reviews/2026-12-19-rpt-029/`).
 
@@ -17,7 +17,7 @@ RPT-025, RPT-026, RPT-027 (charts), RPT-028 (cross tabs) and RPT-029 (several li
 
 ## Next
 
-Martin confirms RPT-031 and decides about the merge into `master`.
+No card is in progress. Martin confirms RPT-031 on the board.
 
 Nothing was changed in WLNCentral; that goes through its own board.
 
