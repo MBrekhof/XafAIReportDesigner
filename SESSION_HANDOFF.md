@@ -2,7 +2,7 @@
 
 ## State
 
-RPT-030 (is Mistral good enough?) is measured, on branch `rpt-030-mistral`, not merged. All three models reached the score of claude-opus-5-5; mistral-5-flash is the best choice. Numbers: `README.md` and `DOCS/RPT-020-benchmark.md`. The apps do not offer Mistral yet.
+RPT-030 (is Mistral good enough?) is measured and on `master`. All three models reached the score of claude-opus-5-5; mistral-5-flash is the best choice. Numbers: `README.md` and `DOCS/RPT-020-benchmark.md`. The apps do not offer Mistral yet.
 
 RPT-025, RPT-026, RPT-027 (charts), RPT-028 (cross tabs) and RPT-029 (several lists per record) are on `master`. Martin tested RPT-029; Mistral Vibe reviewed it (`DOCS/reviews/2026-12-19-rpt-029/`).
 
@@ -15,7 +15,7 @@ RPT-025, RPT-026, RPT-027 (charts), RPT-028 (cross tabs) and RPT-029 (several li
 
 ## Next
 
-RPT-031: offer Mistral in both hosts. Both must read `Mistral:ApiKey`; until then a Mistral default model stops the start of the app with a message about a setting the hosts do not read. Martin still has to decide what "Fix Issues with AI" does when Mistral is the default model: it always calls Claude or gpt-5.4-mini now. The question is on the card.
+RPT-031: offer Mistral in both hosts; Martin gave the go on 2026-12-20. Both must read `Mistral:ApiKey`; until then a Mistral default model stops the start of the app with a message about a setting the hosts do not read. "Fix Issues with AI" always calls Claude or gpt-5.4-mini now. Martin decided: test it on Mistral and use it there when Mistral is the default model; if it does not work, switch it off there.
 
 Nothing was changed in WLNCentral; that goes through its own board.
 
