@@ -23,7 +23,7 @@ only with Claude Opus 5.5 and a workaround (`DOCS/RPT-020-benchmark.md`). One De
   fills a small report-spec JSON; the deterministic `ReportSpecTranslator` builds the XtraReport.
   With the default model, claude-opus-5-5, a report takes about 4 to 8 seconds; DevExpress's pipeline
   needs minutes. `SpecPipeline` takes any `IChatClient`; the apps offer Anthropic and OpenAI models
-  (`AIModels`). Includes:
+  (`AIModels`); Mistral is measured but not in the apps yet, see *Which model*. Includes:
   - `ReflectionSchemaDiscoveryService` — discovers `[AIVisible]`/`[AIDescription]` entities and
     emits the schema text (tables, columns, enums, FK graph) for the spec prompt;
   - `SchemaSqlDataSourceFactory` — builds the matching `SqlDataSource` (query per table +
@@ -74,6 +74,26 @@ only with Claude Opus 5.5 and a workaround (`DOCS/RPT-020-benchmark.md`). One De
   `ReportDataV2` storage with the WinForms app, so both hosts see the same reports. Name-only
   connections resolve via `IConnectionProviderFactory` (no credentials in layouts here either).
 
+## Which model
+
+Measured on our own pipeline: 20 benchmark reports per model, compared with the database, and six prompts
+with totals, 8 runs each (does the total that was asked for stand at the right level). The cost is per benchmark report. Details: `DOCS/RPT-020-benchmark.md`.
+
+| Model | Reports correct | Totals at the right level | Seconds | Cost per report |
+| --- | --- | --- | --- | --- |
+| claude-opus-5-5 (default) | 20 of 20 | 48 of 48 | 4-8 | $0.03-0.04 |
+| gpt-6-luna | 20 of 20 | 48 of 48 | 3-7 | under $0.01 |
+| mistral-5-flash | 20 of 20 | 48 of 48 | 4-18 | about $0.002 |
+| mistral-5-nano | 20 of 20 | 48 of 48 | 3-18 | about $0.001 |
+| mistral-large-4 | 20 of 20 | 48 of 48 | 8-50 | under $0.01 |
+
+**Mistral** is meant as an EU provider. It is not in the model dropdown yet (RPT-031): `AIModels` can create
+the client, but neither host reads a Mistral key. Of the three, mistral-5-flash is the best choice: the larger
+model was slower and no better, and the smaller one more often left out a part of the request. `AIModels`
+calls `api.eu.mistral.ai`, because Mistral's standard address does not promise where data is processed. That
+costs 10% more, which is in the table. Mistral may still handle account data, usage figures and other
+operational data outside the EU. *Fix Issues with AI* was not tested on Mistral.
+
 ## Prerequisites
 
 - .NET 10.0 SDK
@@ -114,7 +134,8 @@ only with Claude Opus 5.5 and a workaround (`DOCS/RPT-020-benchmark.md`). One De
    ```
    The web host reads the same file shape from
    `XafAIReportDesigner/XafAIReportDesigner.Web/appsettings.Development.json`.
-   `poc/set-anthropic-key.ps1` asks for the Anthropic key and writes it to both files.
+   `poc/set-api-key.ps1` asks for the Anthropic key and writes it to both files; `poc/set-api-key.ps1 Mistral`
+   does the same for a Mistral key, which only the checks in `poc` use.
 3. Build and run:
    ```bash
    dotnet build XafAIReportDesigner.slnx
@@ -155,7 +176,7 @@ only with Claude Opus 5.5 and a workaround (`DOCS/RPT-020-benchmark.md`). One De
   pick"). Both work on the report's main table only, and an enum shows its number in the pick
   list. The database applies them to that table; related tables are still loaded whole.
 - Check the totals of a new report: a model can put a total at the wrong level (per order
-  instead of per invoice; gpt-5.4-mini in 1 of 48 test runs, claude-opus-5-5 in 0 of 48), and not
+  instead of per invoice; gpt-5.4-mini in 1 of 48 test runs, claude-opus-5-5 and the Mistral models in 0 of 48), and not
   every such case gives a warning.
 - Reports saved before RPT-021 hold no result schema, so the designer's error list shows errors
   on correct fields. Generate or modify the report again before using *Fix Issues with AI*.
@@ -174,4 +195,4 @@ only with Claude Opus 5.5 and a workaround (`DOCS/RPT-020-benchmark.md`). One De
 - DevExpress XtraReports 26.2.3 (+ `DevExpress.Blazor` and `DevExpress.Blazor.Reporting.JSBasedControls` on the web)
 - EF Core 10.0.16 (entity model) + PostgreSQL (Npgsql 10; report storage is raw Npgsql)
 - LLMTornado + Microsoft.Extensions.AI — the pipeline talks to the model through `IChatClient`;
-  `AIModels` sets up Anthropic and OpenAI
+  `AIModels` sets up Anthropic, OpenAI and Mistral

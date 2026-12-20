@@ -1,0 +1,254 @@
+diff --git a/CLAUDE.md b/CLAUDE.md
+index 70386f9..32e89e8 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -97,6 +97,8 @@ There is no formal test suite.
+   (Claude refuses the schema of "Fix Issues with AI").
+   Historical: the removed DX CTP workflow ran ONLY on gpt-5.2 at Temperature 1 — if the DX AI
+   integration is ever revisited, start from the DONE.md recipes, not from scratch.
++- Mistral (RPT-030): `AIModels` creates the client, the hosts do not offer it yet (RPT-031). Always
++  `api.eu.mistral.ai`: the standard address does not promise processing in the EU, the reason to use Mistral.
+ - ANY edit of `SpecInstructions` can shift unrelated output: one reworded comment moved 12 of 15
+   invoice totals to the orders. Run `poc/prompt-check.cs -- 8` and `poc/dx-benchmark.cs` (ours,
+   both reports, 10+ runs) after every edit. Naming a language in the prompt makes the model use one.
+diff --git a/DOCS/RPT-020-benchmark.md b/DOCS/RPT-020-benchmark.md
+index bba8610..e2be933 100644
+--- a/DOCS/RPT-020-benchmark.md
++++ b/DOCS/RPT-020-benchmark.md
+@@ -64,6 +64,33 @@ It was right in all 20 benchmark runs, is about as fast as gpt-5.4-mini, and cos
+ - **Modify:** five kinds of change, 8 runs each: the change was made and the rest left alone in 40 of 40 runs, the same as gpt-5.4-mini.
+ - **"Fix Issues with AI"** stays on gpt-5.4-mini, fixed in the code of both hosts. It calls tools, which OpenAI refuses for gpt-6 models on the Chat Completions API at their default settings: with gpt-6.2-sol the web designer showed "Internal Server Error". A separate test call showed that gpt-6.1-terra and gpt-6-luna accept tools there with reasoning effort "none"; gpt-6.2-sol has no such setting. The apps do not set it, and whether the feature works well that way was not tested.
+ 
++## Mistral (RPT-030)
++
++**Mistral is good enough, and mistral-5-flash is the one to use.** The question was whether Mistral can serve customers who want an EU provider. The bar was the score of claude-opus-5-5: 20 of 20 reports and 48 of 48 totals. All three models reached it. Measured on 2026-12-20, our pipeline only, at temperature 1 and otherwise default settings, through the chat client of the apps (`AIModels`).
++
++| Model | Report | Seconds | Tokens | Cost per report | Correct |
++|---|---|---|---|---|---|
++| mistral-large-4 | invoice | 15-50 | 5,600-7,600 | $0.009 | 10 of 10 |
++| mistral-large-4 | customers | 8-26 | 5,000-6,200 | $0.007 | 10 of 10 |
++| mistral-5-flash | invoice | 7-18 | 5,300-6,800 | $0.002 | 10 of 10 |
++| mistral-5-flash | customers | 4-5 | 4,600-4,900 | $0.001 | 10 of 10 |
++| mistral-5-nano | invoice | 6-18 | 5,300-8,200 | $0.001 | 10 of 10 |
++| mistral-5-nano | customers | 3-6 | 4,700-5,300 | $0.001 | 10 of 10 |
++
++The costs are calculated from the tokens and Mistral's list prices of that day plus 10% for the EU address.
++
++**The other prompts of `poc/prompt-check.cs`** (charts, cross tabs, several lists; 13 prompts, 8 runs each, read by hand). claude-opus-5-5 had every prompt as expected in 8 of 8 runs (RPT-029). The Mistral models differed here:
++
++- **mistral-5-flash:** nothing wrong or missing without saying so. Once it drew a plain line chart where it should have left out a chart that compares two years; it did say that the comparison was left out.
++- **mistral-5-nano:** once it split the revenue by the country of shipment instead of the country of the customer, without a warning. It left out a list of suppliers in 2 of 8 runs and a cross tab in 2 of 8, and said so. In 11 of the 104 runs the first attempt had a wrong relation name and it needed a second one.
++- **mistral-large-4:** in 3 of 8 runs it put the suppliers under each product instead of in their own list. In 3 of 8 runs it made a second list per customer instead of per order without saying so. In 4 of 8 runs it drew the plain line chart described above. Once it split by shipping date instead of order date, without a warning. One of its 48 totals reports also had a subtotal per product.
++
++When asked for quantity and revenue side by side, all three often made two cross tabs below each other. That is fine: nothing is missing.
++
++**EU processing.** Mistral's documentation says that its standard address, `api.mistral.ai`, does not commit to a location. `api.eu.mistral.ai` does, for requests and answers, at 10% extra. Account data, usage figures and other operational data may still be handled elsewhere. `AIModels` always uses the EU address, and all three models are available there.
++
++**Not tested:** Modify via AI, "Fix Issues with AI", and lower reasoning settings. Answers were not cut off without an output limit, as Claude's were: a test answer of 3,773 tokens came back whole.
++
+ ## The risk in our pipeline: totals at the wrong level
+ 
+ The benchmark also showed how much the model depends on the exact text of our system prompt. A new wording of one unrelated line made gpt-5.4-mini print the invoice totals per order in 12 of 15 runs, with no warning. Other prompts already failed before that: on six prompts that resemble no example in the system prompt (`poc/prompt-check.cs`), a total for the main record was right in 1 of 24 runs.
+diff --git a/README.md b/README.md
+index 24c93ca..3e599f7 100644
+--- a/README.md
++++ b/README.md
+@@ -23,7 +23,7 @@ only with Claude Opus 5.5 and a workaround (`DOCS/RPT-020-benchmark.md`). One De
+   fills a small report-spec JSON; the deterministic `ReportSpecTranslator` builds the XtraReport.
+   With the default model, claude-opus-5-5, a report takes about 4 to 8 seconds; DevExpress's pipeline
+   needs minutes. `SpecPipeline` takes any `IChatClient`; the apps offer Anthropic and OpenAI models
+-  (`AIModels`). Includes:
++  (`AIModels`); Mistral is measured but not in the apps yet, see *Which model*. Includes:
+   - `ReflectionSchemaDiscoveryService` — discovers `[AIVisible]`/`[AIDescription]` entities and
+     emits the schema text (tables, columns, enums, FK graph) for the spec prompt;
+   - `SchemaSqlDataSourceFactory` — builds the matching `SqlDataSource` (query per table +
+@@ -74,6 +74,26 @@ only with Claude Opus 5.5 and a workaround (`DOCS/RPT-020-benchmark.md`). One De
+   `ReportDataV2` storage with the WinForms app, so both hosts see the same reports. Name-only
+   connections resolve via `IConnectionProviderFactory` (no credentials in layouts here either).
+ 
++## Which model
++
++Measured on our own pipeline: 20 benchmark reports per model, compared with the database, and six prompts
++with totals, 8 runs each. The cost is per benchmark report. Details: `DOCS/RPT-020-benchmark.md`.
++
++| Model | Reports correct | Totals at the right level | Seconds | Cost per report |
++| --- | --- | --- | --- | --- |
++| claude-opus-5-5 (default) | 20 of 20 | 48 of 48 | 4-8 | $0.03-0.04 |
++| gpt-6-luna | 20 of 20 | 48 of 48 | 3-7 | under $0.01 |
++| mistral-5-flash | 20 of 20 | 48 of 48 | 4-18 | about $0.002 |
++| mistral-5-nano | 20 of 20 | 48 of 48 | 3-18 | about $0.001 |
++| mistral-large-4 | 20 of 20 | 48 of 48 | 8-50 | under $0.01 |
++
++**Mistral** is meant as an EU provider. It is not in the model dropdown yet (RPT-031): `AIModels` can create
++the client, but neither host reads a Mistral key. Of the three, mistral-5-flash is the best choice: the larger
++model was slower and no better, and the smaller one more often left out a part of the request. `AIModels`
++calls `api.eu.mistral.ai`, because Mistral's standard address does not promise where data is processed. That
++costs 10% more, which is in the table. Mistral may still handle account data, usage figures and other
++operational data outside the EU. *Fix Issues with AI* was not tested on Mistral.
++
+ ## Prerequisites
+ 
+ - .NET 10.0 SDK
+@@ -114,7 +134,8 @@ only with Claude Opus 5.5 and a workaround (`DOCS/RPT-020-benchmark.md`). One De
+    ```
+    The web host reads the same file shape from
+    `XafAIReportDesigner/XafAIReportDesigner.Web/appsettings.Development.json`.
+-   `poc/set-anthropic-key.ps1` asks for the Anthropic key and writes it to both files.
++   `poc/set-api-key.ps1` asks for the Anthropic key and writes it to both files; `poc/set-api-key.ps1 Mistral`
++   does the same for a Mistral key, which only the checks in `poc` use.
+ 3. Build and run:
+    ```bash
+    dotnet build XafAIReportDesigner.slnx
+@@ -155,7 +176,7 @@ only with Claude Opus 5.5 and a workaround (`DOCS/RPT-020-benchmark.md`). One De
+   pick"). Both work on the report's main table only, and an enum shows its number in the pick
+   list. The database applies them to that table; related tables are still loaded whole.
+ - Check the totals of a new report: a model can put a total at the wrong level (per order
+-  instead of per invoice; gpt-5.4-mini in 1 of 48 test runs, claude-opus-5-5 in 0 of 48), and not
++  instead of per invoice; gpt-5.4-mini in 1 of 48 test runs, claude-opus-5-5 and the Mistral models in 0 of 48), and not
+   every such case gives a warning.
+ - Reports saved before RPT-021 hold no result schema, so the designer's error list shows errors
+   on correct fields. Generate or modify the report again before using *Fix Issues with AI*.
+@@ -174,4 +195,4 @@ only with Claude Opus 5.5 and a workaround (`DOCS/RPT-020-benchmark.md`). One De
+ - DevExpress XtraReports 26.2.3 (+ `DevExpress.Blazor` and `DevExpress.Blazor.Reporting.JSBasedControls` on the web)
+ - EF Core 10.0.16 (entity model) + PostgreSQL (Npgsql 10; report storage is raw Npgsql)
+ - LLMTornado + Microsoft.Extensions.AI — the pipeline talks to the model through `IChatClient`;
+-  `AIModels` sets up Anthropic and OpenAI
++  `AIModels` sets up Anthropic, OpenAI and Mistral
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/AIModels.cs b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/AIModels.cs
+index eca289a..53bfbac 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/AIModels.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/AIModels.cs
+@@ -1,5 +1,6 @@
+ #nullable enable
+ using LlmTornado;
++using LlmTornado.Chat.Models;
+ using LlmTornado.Code;
+ using LlmTornado.Microsoft.Extensions.AI;
+ using Microsoft.Extensions.AI;
+@@ -12,11 +13,11 @@ namespace XafAIReportDesigner.Module.Services
+     /// </summary>
+     public sealed class AIModels
+     {
+-        private readonly string? _anthropicKey, _openAiKey;
++        private readonly string? _anthropicKey, _openAiKey, _mistralKey;
+ 
+-        public AIModels(string? anthropicKey, string? openAiKey, string? defaultModel)
++        public AIModels(string? anthropicKey, string? openAiKey, string? defaultModel, string? mistralKey = null)
+         {
+-            (_anthropicKey, _openAiKey) = (anthropicKey, openAiKey);
++            (_anthropicKey, _openAiKey, _mistralKey) = (anthropicKey, openAiKey, mistralKey);
+             Default = string.IsNullOrWhiteSpace(defaultModel) ? "claude-opus-5-5" : defaultModel;
+             Key(Default); // a missing key must stop the start of the app, not the first report
+             string[] known = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6-luna", "gpt-6.2-sol", "gpt-5.4-mini"];
+@@ -30,6 +31,10 @@ namespace XafAIReportDesigner.Module.Services
+ 
+         public IChatClient CreateChatClient(string model)
+         {
++            // Only Mistral's EU address promises that the data is processed in the EU; the default one does not.
++            if (IsMistral(model))
++                return new TornadoApi(new Uri("https://api.eu.mistral.ai"), Key(model), LLmProviders.Mistral)
++                    .AsChatClient(new ChatModel(model, LLmProviders.Mistral));
+             var provider = IsClaude(model) ? LLmProviders.Anthropic : LLmProviders.OpenAi;
+             var client = new TornadoApi([new ProviderAuthentication(provider, Key(model))]).AsChatClient(model);
+             if (!IsClaude(model)) return client;
+@@ -57,12 +62,17 @@ namespace XafAIReportDesigner.Module.Services
+ 
+         private static bool IsClaude(string model) => model.StartsWith("claude-", StringComparison.OrdinalIgnoreCase);
+ 
+-        private bool HasKey(string model) => !string.IsNullOrWhiteSpace(IsClaude(model) ? _anthropicKey : _openAiKey);
++        private static bool IsMistral(string model) => model.StartsWith("mistral-", StringComparison.OrdinalIgnoreCase);
++
++        private (string Provider, string? Key) KeyOf(string model) =>
++            IsClaude(model) ? ("Anthropic", _anthropicKey) : IsMistral(model) ? ("Mistral", _mistralKey) : ("OpenAI", _openAiKey);
++
++        private bool HasKey(string model) => !string.IsNullOrWhiteSpace(KeyOf(model).Key);
+ 
+         private string Key(string model) => HasKey(model)
+-            ? (IsClaude(model) ? _anthropicKey : _openAiKey)!
++            ? KeyOf(model).Key!
+             : throw new InvalidOperationException(
+-                $"The model {model} needs an API key. Set \"{(IsClaude(model) ? "Anthropic" : "OpenAI")}:ApiKey\" in appsettings.Development.json, " +
++                $"The model {model} needs an API key. Set \"{KeyOf(model).Provider}:ApiKey\" in appsettings.Development.json, " +
+                 "or choose another default model with \"AI:GenerateModel\".");
+     }
+ }
+diff --git a/poc/dx-benchmark.cs b/poc/dx-benchmark.cs
+index b914a83..c58ba41 100644
+--- a/poc/dx-benchmark.cs
++++ b/poc/dx-benchmark.cs
+@@ -8,7 +8,8 @@
+ 
+ // RPT-020: DevExpress prompt-to-report against our own pipeline. Same prompt, schema, database,
+ // model, chat client and temperature. Costs OpenAI or Anthropic credit; needs the xaf-postgres container.
+-// A claude-* model needs Anthropic:ApiKey in the settings file below (poc/set-anthropic-key.ps1 adds it).
++// A claude-* model needs Anthropic:ApiKey in the settings file below (poc/set-api-key.ps1 adds it),
++// a mistral-* model Mistral:ApiKey (poc/set-api-key.ps1 Mistral); it runs on the chat client of the apps.
+ // Run:  dotnet run poc/dx-benchmark.cs -- <model> <ours|dx> <invoice|customers> <runs> <output folder>
+ // Check the saved reports of a folder again, without a model:  dotnet run poc/dx-benchmark.cs -- recheck <folder>
+ 
+@@ -48,7 +49,7 @@ var prompt = scenario == "invoice" ? InvoicePrompt : CustomersPrompt;
+ 
+ var config = JsonDocument.Parse(File.ReadAllText(
+     @"C:\Projects\XafAIReportDesigner\XafAIReportDesigner\XafAIReportDesigner.ReportDesigner\appsettings.Development.json"));
+-var apiKey = config.RootElement.GetProperty(model.StartsWith("claude-") ? "Anthropic" : "OpenAI").GetProperty("ApiKey").GetString()!;
++var apiKey = config.RootElement.GetProperty(model.StartsWith("claude-") ? "Anthropic" : model.StartsWith("mistral-") ? "Mistral" : "OpenAI").GetProperty("ApiKey").GetString()!;
+ var parameters = new PostgreSqlConnectionParameters("localhost", 5432, "xafaireportdesigner", "xaf", "xaf123");
+ var schemaService = new ReflectionSchemaDiscoveryService(
+     typeof(XafAIReportDesigner.Module.Attributes.AIVisibleAttribute).Assembly);
+@@ -90,6 +91,8 @@ for (int run = 1; run <= runs; run++)
+     // The Anthropic adapter drops the temperature below: Claude accepts none and always samples at 1.
+     using var provider = model.StartsWith("claude-")
+         ? new Anthropic.AnthropicClient { ApiKey = apiKey }.AsIChatClient(model, 32000)
++        : model.StartsWith("mistral-")
++            ? new AIModels(null, null, model, apiKey).CreateChatClient(model)
+         : model.StartsWith("gpt-6")
+             ? new OpenAI.Responses.ResponsesClient(apiKey).AsIChatClient(model)
+             : new OpenAI.Chat.ChatClient(model, apiKey).AsIChatClient();
+diff --git a/poc/prompt-check.cs b/poc/prompt-check.cs
+index fbf9806..d0e1503 100644
+--- a/poc/prompt-check.cs
++++ b/poc/prompt-check.cs
+@@ -12,7 +12,7 @@ var service = new ReflectionSchemaDiscoveryService(typeof(XafAIReportDesigner.Mo
+ var system = ReportSpecTranslator.BuildSystemPrompt(service.GenerateDataSourceSchema() + "\n" + SchemaSqlDataSourceFactory.DescribeDataMembers(service.Schema));
+ var config = JsonDocument.Parse(File.ReadAllText("XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/appsettings.Development.json")).RootElement;
+ string? Key(string provider) => config.TryGetProperty(provider, out var p) ? p.GetProperty("ApiKey").GetString() : null;
+-var models = new AIModels(Key("Anthropic"), Key("OpenAI"), args.Length > 1 ? args[1] : null);
++var models = new AIModels(Key("Anthropic"), Key("OpenAI"), args.Length > 1 ? args[1] : null, Key("Mistral"));
+ var client = models.CreateChatClient(models.Default);
+ var parameters = new PostgreSqlConnectionParameters("localhost", 5432, "xafaireportdesigner", "xaf", "xaf123");
+ (string Prompt, string Owner)[] cases =
+diff --git a/poc/set-anthropic-key.ps1 b/poc/set-api-key.ps1
+similarity index 54%
+rename from poc/set-anthropic-key.ps1
+rename to poc/set-api-key.ps1
+index 1d4ef38..0bff1f8 100644
+--- a/poc/set-anthropic-key.ps1
++++ b/poc/set-api-key.ps1
+@@ -1,19 +1,21 @@
+-# Asks for an Anthropic API key and stores it as Anthropic:ApiKey in the git-ignored
++# Asks for an API key and stores it as Anthropic:ApiKey or Mistral:ApiKey in the git-ignored
+ # appsettings.Development.json of both hosts. A host without that file is skipped.
++param([ValidateSet('Anthropic', 'Mistral')] [string]$Provider = 'Anthropic')
+ $files = 'ReportDesigner', 'Web' | ForEach-Object { Join-Path $PSScriptRoot "..\XafAIReportDesigner\XafAIReportDesigner.$_\appsettings.Development.json" } |
+     Where-Object { Test-Path $_ } | ForEach-Object { (Resolve-Path $_).Path }
+ if (-not $files) { Write-Host 'No appsettings.Development.json found. Create it first, see README.md.'; exit 1 }
+-$secure = Read-Host 'Anthropic API key (input is hidden)' -AsSecureString
++$secure = Read-Host "$Provider API key (input is hidden)" -AsSecureString
+ $key = (New-Object Net.NetworkCredential('', $secure)).Password.Trim()
+-if ($key -notmatch '^sk-ant-[A-Za-z0-9_-]+$') { Write-Host 'That is not an Anthropic key (sk-ant-...). Nothing changed.'; exit 1 }
++$format = if ($Provider -eq 'Anthropic') { '^sk-ant-[A-Za-z0-9_-]+$' } else { '^[A-Za-z0-9_-]{20,}$' }
++if ($key -notmatch $format) { Write-Host "That does not look like a key of $Provider. Nothing changed."; exit 1 }
+ 
+-$pattern = '("Anthropic"\s*:\s*\{\s*"ApiKey"\s*:\s*")[^"]*(")'
++$pattern = '("' + $Provider + '"\s*:\s*\{\s*"ApiKey"\s*:\s*")[^"]*(")'
+ foreach ($file in $files) {
+     $text = [IO.File]::ReadAllText($file)
+     if ($text -match $pattern) { $text = [regex]::Replace($text, $pattern, ('${1}' + $key + '${2}')) }
+-    else { $text = ([regex]'\{').Replace($text, "{`r`n  `"Anthropic`": {`r`n    `"ApiKey`": `"$key`"`r`n  },", 1) }
++    else { $text = ([regex]'\{').Replace($text, "{`r`n  `"$Provider`": {`r`n    `"ApiKey`": `"$key`"`r`n  },", 1) }
+ 
+-    if (($text | ConvertFrom-Json).Anthropic.ApiKey -ne $key) { Write-Host "The result would not be valid. Not changed: $file"; continue }
++    if (($text | ConvertFrom-Json).$Provider.ApiKey -ne $key) { Write-Host "The result would not be valid. Not changed: $file"; continue }
+     [IO.File]::WriteAllText($file, $text)
+     Write-Host "Saved in $file"
+ }
