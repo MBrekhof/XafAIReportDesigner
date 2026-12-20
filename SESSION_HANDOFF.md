@@ -17,7 +17,7 @@ RPT-025, RPT-026, RPT-027 (charts), RPT-028 (cross tabs) and RPT-029 (several li
 
 ## Next
 
-No card is in progress. Martin confirms RPT-031 on the board.
+No card is in progress. RPT-030 and RPT-031 are confirmed and closed.
 
 Nothing was changed in WLNCentral; that goes through its own board.
 
