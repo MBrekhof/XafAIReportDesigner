@@ -92,7 +92,7 @@ for (int run = 1; run <= runs; run++)
     using var provider = model.StartsWith("claude-")
         ? new Anthropic.AnthropicClient { ApiKey = apiKey }.AsIChatClient(model, 32000)
         : model.StartsWith("mistral-")
-            ? new AIModels(null, null, model, apiKey).CreateChatClient(model)
+            ? new AIModels(null, null, apiKey, model).CreateChatClient(model)
         : model.StartsWith("gpt-6")
             ? new OpenAI.Responses.ResponsesClient(apiKey).AsIChatClient(model)
             : new OpenAI.Chat.ChatClient(model, apiKey).AsIChatClient();

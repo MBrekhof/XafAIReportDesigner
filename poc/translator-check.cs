@@ -284,6 +284,13 @@ void Fails(ReportSpec s, string message)
     Assert(false, $"fails the roll: {message}", []);
 }
 
+// AIModels (RPT-031): a model is offered when its provider has a key, and a missing key is named.
+Assert(new AIModels("k", null, "k", null).Available is [ "claude-opus-5-5", .., "mistral-5-flash" ] both && !both.Any(m => m.StartsWith("gpt-")),
+    "models are offered for the keys that are set", []);
+Assert(new AIModels(null, null, "k", "mistral-5-flash").Available is ["mistral-5-flash"], "Mistral works as the only provider", []);
+try { new AIModels("k", "k", null, "mistral-5-flash"); Assert(false, "a Mistral default without its key is refused", []); }
+catch (InvalidOperationException ex) { Assert(ex.Message.Contains("Mistral:ApiKey"), "a missing Mistral key is named", [ex.Message]); }
+
 Console.WriteLine("translator-check: all assertions passed");
 return 0;
 

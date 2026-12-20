@@ -2,7 +2,9 @@
 
 ## State
 
-RPT-030 (is Mistral good enough?) is measured and on `master`. All three models reached the score of claude-opus-5-5; mistral-5-flash is the best choice. Numbers: `README.md` and `DOCS/RPT-020-benchmark.md`. The apps do not offer Mistral yet.
+RPT-030 (is Mistral good enough?) is measured and on `master`. All three models reached the score of claude-opus-5-5; mistral-5-flash is the best choice. Numbers: `README.md` and `DOCS/RPT-020-benchmark.md`.
+
+RPT-031 (Mistral in both hosts) is on branch `rpt-031-mistral-in-hosts`. With a Mistral key both apps offer mistral-5-flash. With it as default model, "Fix Issues with AI" runs on it too. Tested with only a Mistral key: Generate and Modify in both apps, "Fix Issues with AI" in the web app.
 
 RPT-025, RPT-026, RPT-027 (charts), RPT-028 (cross tabs) and RPT-029 (several lists per record) are on `master`. Martin tested RPT-029; Mistral Vibe reviewed it (`DOCS/reviews/2026-12-19-rpt-029/`).
 
@@ -15,19 +17,19 @@ RPT-025, RPT-026, RPT-027 (charts), RPT-028 (cross tabs) and RPT-029 (several li
 
 ## Next
 
-RPT-031: offer Mistral in both hosts; Martin gave the go on 2026-12-20. Both must read `Mistral:ApiKey`; until then a Mistral default model stops the start of the app with a message about a setting the hosts do not read. "Fix Issues with AI" always calls Claude or gpt-5.4-mini now. Martin decided: test it on Mistral and use it there when Mistral is the default model; if it does not work, switch it off there.
+Martin confirms RPT-031 and decides about the merge into `master`.
 
 Nothing was changed in WLNCentral; that goes through its own board.
 
 ## Not tested
 
-- On Mistral: Modify via AI, "Fix Issues with AI" and lower reasoning settings.
+- On Mistral: "Fix Issues with AI" in the WinForms app, and lower reasoning settings.
 - Claude tested several lists only in the web app. Martin tested too; which app is not recorded.
 - Claude tested cross tabs only in the web app. Martin tested too; which app is not recorded.
-- "Fix Issues with AI" on Claude gave a suggestion, not a change to apply. gpt-5.4-mini did the same on that error.
 
 ## Watch out
 
+- "Fix Issues with AI" gives advice without a change to apply when an error has no simple repair, for example a misspelled relation. Claude and Mistral both do that; a misspelled field they repair.
 - Mistral: always `api.eu.mistral.ai`. The standard address does not promise processing in the EU.
 - `poc/set-anthropic-key.ps1` is now `poc/set-api-key.ps1`, with `Mistral` after it for the Mistral key.
 - Any change to the system prompt (`SpecInstructions`) can move totals to the wrong level without a warning. Run `dotnet run poc/prompt-check.cs -- 8` and the benchmark afterwards. Both cost credit and need the `xaf-postgres` container.
