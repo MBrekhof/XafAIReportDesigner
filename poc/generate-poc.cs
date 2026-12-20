@@ -23,7 +23,7 @@ var reportName = Environment.GetEnvironmentVariable("REPORT_NAME") ?? "PoC-Invoi
 var config = JsonDocument.Parse(File.ReadAllText(
     @"C:\projects\XafAIReportDesigner\XafAIReportDesigner\XafAIReportDesigner.ReportDesigner\appsettings.Development.json"));
 string? Key(string provider) => config.RootElement.TryGetProperty(provider, out var p) ? p.GetProperty("ApiKey").GetString() : null;
-var models = new AIModels(Key("Anthropic"), Key("OpenAI"), Environment.GetEnvironmentVariable("MODEL_OVERRIDE"));
+var models = new AIModels(Key("Anthropic"), Key("OpenAI"), Key("Mistral"), Environment.GetEnvironmentVariable("MODEL_OVERRIDE"));
 var model = models.Default;
 
 var schemaService = new ReflectionSchemaDiscoveryService(

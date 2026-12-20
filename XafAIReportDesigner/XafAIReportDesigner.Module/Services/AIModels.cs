@@ -15,12 +15,12 @@ namespace XafAIReportDesigner.Module.Services
     {
         private readonly string? _anthropicKey, _openAiKey, _mistralKey;
 
-        public AIModels(string? anthropicKey, string? openAiKey, string? defaultModel, string? mistralKey = null)
+        public AIModels(string? anthropicKey, string? openAiKey, string? mistralKey, string? defaultModel)
         {
             (_anthropicKey, _openAiKey, _mistralKey) = (anthropicKey, openAiKey, mistralKey);
             Default = string.IsNullOrWhiteSpace(defaultModel) ? "claude-opus-5-5" : defaultModel;
             Key(Default); // a missing key must stop the start of the app, not the first report
-            string[] known = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6-luna", "gpt-6.2-sol", "gpt-5.4-mini"];
+            string[] known = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6-luna", "gpt-6.2-sol", "gpt-5.4-mini", "mistral-5-flash"];
             Available = known.Prepend(Default).Distinct().Where(HasKey).ToArray();
         }
 
@@ -32,11 +32,28 @@ namespace XafAIReportDesigner.Module.Services
         public IChatClient CreateChatClient(string model)
         {
             // Only Mistral's EU address promises that the data is processed in the EU; the default one does not.
+            IChatClient client = IsMistral(model)
+                ? new TornadoApi(new Uri("https://api.eu.mistral.ai"), Key(model), LLmProviders.Mistral)
+                    .AsChatClient(new ChatModel(model, LLmProviders.Mistral))
+                : new TornadoApi([new ProviderAuthentication(IsClaude(model) ? LLmProviders.Anthropic : LLmProviders.OpenAi, Key(model))])
+                    .AsChatClient(model);
+            // Two corrections for "Fix Issues with AI", which calls tools (RPT-031).
             if (IsMistral(model))
-                return new TornadoApi(new Uri("https://api.eu.mistral.ai"), Key(model), LLmProviders.Mistral)
-                    .AsChatClient(new ChatModel(model, LLmProviders.Mistral));
-            var provider = IsClaude(model) ? LLmProviders.Anthropic : LLmProviders.OpenAi;
-            var client = new TornadoApi([new ProviderAuthentication(provider, Key(model))]).AsChatClient(model);
+                return client.AsBuilder().Use(async (messages, options, inner, cancel) =>
+                {
+                    // Mistral refuses an answer schema next to a forced tool call. The later calls, which give the answer, keep it.
+                    if (options?.ToolMode is RequiredChatToolMode)
+                    {
+                        options = options.Clone();
+                        options.ResponseFormat = null;
+                    }
+                    var response = await inner.GetResponseAsync(messages, options, cancel);
+                    // Mistral comments on some tool calls. DevExpress puts that text in front of the JSON answer and cannot read it.
+                    if (response.Messages.Any(m => m.Contents.Any(c => c is FunctionCallContent)))
+                        foreach (var message in response.Messages)
+                            message.Contents = message.Contents.Where(c => c is not TextContent).ToList();
+                    return response;
+                }, null).Build();
             if (!IsClaude(model)) return client;
             return client.AsBuilder().ConfigureOptions(o =>
             {
@@ -56,9 +73,10 @@ namespace XafAIReportDesigner.Module.Services
         /// <summary>
         /// For DevExpress's "Fix Issues with AI", which calls tools. gpt-6 models refuse those on the
         /// Chat Completions API that LLMTornado uses, so without a Claude key it runs on gpt-5.4-mini.
+        /// With a Mistral model as default it stays on that model: Mistral is there to keep data in the EU (RPT-031).
         /// </summary>
         public IChatClient CreateFixIssuesClient() =>
-            CreateChatClient(HasKey("claude-opus-5-5") ? "claude-opus-5-5" : "gpt-5.4-mini");
+            CreateChatClient(IsMistral(Default) ? Default : HasKey("claude-opus-5-5") ? "claude-opus-5-5" : "gpt-5.4-mini");
 
         private static bool IsClaude(string model) => model.StartsWith("claude-", StringComparison.OrdinalIgnoreCase);
 

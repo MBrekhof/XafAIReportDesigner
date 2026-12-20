@@ -3,8 +3,8 @@
 AI-powered report designer on DevExpress XtraReports 26.2, in two hosts — a **WinForms
 desktop designer** and a **Blazor web designer** — sharing one engine. Reports are generated
 and modified from natural-language prompts against a Northwind-style PostgreSQL data model
-through an **own AI pipeline** (Claude by default, OpenAI models too, via LLMTornado; 3 to 10 seconds
-per report) that handles master-detail correctly. DevExpress's own report
+through an **own AI pipeline** (Claude by default, OpenAI and Mistral models too, via LLMTornado; 4 to 8 seconds
+per report with the default model) that handles master-detail correctly. DevExpress's own report
 generation was measured again on 26.2: slower, far more tokens, and a correct invoice report
 only with Claude Opus 5.5 and a workaround (`DOCS/RPT-020-benchmark.md`). One DevExpress AI feature is in use:
 *Fix Issues with AI*.
@@ -22,8 +22,8 @@ only with Claude Opus 5.5 and a workaround (`DOCS/RPT-020-benchmark.md`). One De
 - **Own AI pipeline** (Database → AI → *Generate from Prompt*, with a model dropdown) — the LLM
   fills a small report-spec JSON; the deterministic `ReportSpecTranslator` builds the XtraReport.
   With the default model, claude-opus-5-5, a report takes about 4 to 8 seconds; DevExpress's pipeline
-  needs minutes. `SpecPipeline` takes any `IChatClient`; the apps offer Anthropic and OpenAI models
-  (`AIModels`); Mistral is measured but not in the apps yet, see *Which model*. Includes:
+  needs minutes. `SpecPipeline` takes any `IChatClient`; the apps offer Anthropic, OpenAI and Mistral
+  models (`AIModels`), see *Which model*. Includes:
   - `ReflectionSchemaDiscoveryService` — discovers `[AIVisible]`/`[AIDescription]` entities and
     emits the schema text (tables, columns, enums, FK graph) for the spec prompt;
   - `SchemaSqlDataSourceFactory` — builds the matching `SqlDataSource` (query per table +
@@ -61,7 +61,8 @@ only with Claude Opus 5.5 and a workaround (`DOCS/RPT-020-benchmark.md`). One De
 - **Fix Issues with AI** — in the designer's error list (Report Design Analyzer), both hosts.
   DevExpress's feature, on claude-opus-5-5: it proposes a repair per error, for example a
   misspelled field, and you approve each change. It sends error texts, field names and
-  expressions, no rows. Without an Anthropic key it runs on gpt-5.4-mini: it calls tools, which
+  expressions, no rows. When the default model (`AI:GenerateModel`) is a Mistral model, it runs on that
+  model. Otherwise, without an Anthropic key, it runs on gpt-5.4-mini: it calls tools, which
   gpt-6 models refuse on the Chat Completions API at their default settings. An applied fix counts as a hand edit for Modify via AI.
 - Full DevExpress Report Designer ribbon UI (WinForms).
 - **Web designer** — the same pipeline + the browser Report Designer (`DxReportDesigner`).
@@ -87,20 +88,28 @@ with totals, 8 runs each (does the total that was asked for stand at the right l
 | mistral-5-nano | 20 of 20 | 48 of 48 | 3-18 | about $0.001 |
 | mistral-large-4 | 20 of 20 | 48 of 48 | 8-50 | under $0.01 |
 
-**Mistral** is meant as an EU provider. It is not in the model dropdown yet (RPT-031): `AIModels` can create
-the client, but neither host reads a Mistral key. Of the three, mistral-5-flash is the best choice: the larger
-model was slower and no better, and the smaller one more often left out a part of the request. `AIModels`
-calls `api.eu.mistral.ai`, because Mistral's standard address does not promise where data is processed. That
+**Mistral** is meant as an EU provider. With a Mistral key, both apps offer mistral-5-flash. It is the best
+choice of the three: the larger model was slower and no better, and the smaller one more often left out a part
+of the request. `AIModels` calls `api.eu.mistral.ai`, because Mistral's standard address does not promise where data is processed. That
 costs 10% more, which is in the table. Mistral may still handle account data, usage figures and other
-operational data outside the EU. *Fix Issues with AI* was not tested on Mistral.
+operational data outside the EU.
+
+To use only Mistral, set `AI:GenerateModel` to `mistral-5-flash` and leave the other keys empty. Then
+*Generate*, *Modify* and *Fix Issues with AI* all run on it. If another key is set too, the dropdown also offers
+that provider's models.
+
+On mistral-5-flash, *Modify* made the change and left the rest alone in 40 of 40 runs. *Fix Issues with AI*
+repaired a misspelled field in 10 of 10 runs. For a misspelled relation it only gives advice, as Claude does, but
+it takes longer: usually 9 to 36 seconds and once 89, against 12 to 15 on Claude. On Mistral it was tested in
+the web app only.
 
 ## Prerequisites
 
 - .NET 10.0 SDK
 - PostgreSQL (a `postgres:17` container works; seed with `seed-postgres.sql`)
 - Anthropic API key (default model `claude-opus-5-5`, about $0.04 per report). OpenAI works too:
-  set its key and, when it is the only one, `AI:GenerateModel` to for example `gpt-6-luna`. The
-  Model dropdown shows the models of every provider that has a key.
+  set its key and, when it is the only one, `AI:GenerateModel` to for example `gpt-6-luna`. So does
+  Mistral, with `mistral-5-flash`. The Model dropdown shows the models of every provider that has a key.
 - DevExpress 26.2 license
 
 ## Quick Start
@@ -126,6 +135,9 @@ operational data outside the EU. *Fix Issues with AI* was not tested on Mistral.
      "OpenAI": {
        "ApiKey": ""
      },
+     "Mistral": {
+       "ApiKey": ""
+     },
      "Database": {
        "ConnectionString": "Host=localhost;Port=5432;Database=xafaireportdesigner;Username=xaf;Password=xaf123",
        "XpoConnectionString": "XpoProvider=Postgres;Server=localhost;Port=5432;User ID=xaf;Password=xaf123;Database=xafaireportdesigner;Encoding=UNICODE"
@@ -135,7 +147,7 @@ operational data outside the EU. *Fix Issues with AI* was not tested on Mistral.
    The web host reads the same file shape from
    `XafAIReportDesigner/XafAIReportDesigner.Web/appsettings.Development.json`.
    `poc/set-api-key.ps1` asks for the Anthropic key and writes it to both files; `poc/set-api-key.ps1 Mistral`
-   does the same for a Mistral key, which only the checks in `poc` use.
+   does the same for a Mistral key.
 3. Build and run:
    ```bash
    dotnet build XafAIReportDesigner.slnx

@@ -37,7 +37,7 @@ builder.Services.AddScoped<DevExpress.DataAccess.Web.IConnectionProviderFactory,
 
 builder.Services.AddSingleton(new ReflectionSchemaDiscoveryService(
     typeof(XafAIReportDesigner.Module.Attributes.AIVisibleAttribute).Assembly));
-var models = new AIModels(builder.Configuration["Anthropic:ApiKey"], builder.Configuration["OpenAI:ApiKey"], builder.Configuration["AI:GenerateModel"]);
+var models = new AIModels(builder.Configuration["Anthropic:ApiKey"], builder.Configuration["OpenAI:ApiKey"], builder.Configuration["Mistral:ApiKey"], builder.Configuration["AI:GenerateModel"]);
 builder.Services.AddSingleton(models);
 builder.Services.AddSingleton(sp => new AIReportService(
     sp.GetRequiredService<ReflectionSchemaDiscoveryService>(),

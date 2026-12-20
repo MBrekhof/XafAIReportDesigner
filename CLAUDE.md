@@ -97,8 +97,10 @@ There is no formal test suite.
   (Claude refuses the schema of "Fix Issues with AI").
   Historical: the removed DX CTP workflow ran ONLY on gpt-5.2 at Temperature 1 — if the DX AI
   integration is ever revisited, start from the DONE.md recipes, not from scratch.
-- Mistral (RPT-030): `AIModels` creates the client, the hosts do not offer it yet (RPT-031). Always
-  `api.eu.mistral.ai`: the standard address does not promise processing in the EU, the reason to use Mistral.
+- Mistral (RPT-030, RPT-031): mistral-5-flash, in both hosts. Always `api.eu.mistral.ai`: the standard
+  address does not promise processing in the EU, the reason to use Mistral. Two corrections in `AIModels`, both
+  for "Fix Issues with AI": no answer schema next to a forced tool call (Mistral answers 400), and no text
+  next to a tool call (DevExpress puts it in front of the JSON answer and cannot read that).
 - ANY edit of `SpecInstructions` can shift unrelated output: one reworded comment moved 12 of 15
   invoice totals to the orders. Run `poc/prompt-check.cs -- 8` and `poc/dx-benchmark.cs` (ours,
   both reports, 10+ runs) after every edit. Naming a language in the prompt makes the model use one.
@@ -106,7 +108,8 @@ There is no formal test suite.
   designers flag every correct binding, and "Fix Issues with AI" works on those (RPT-021).
 - "Fix Issues with AI" calls tools; gpt-6 models refuse those on Chat Completions, which LLMTornado
   uses here (terra and luna accept them only with reasoning effort "none"). So it runs on
-  claude-opus-5-5, or on gpt-5.4-mini without an Anthropic key, whatever the default model is.
+  claude-opus-5-5, or on gpt-5.4-mini without an Anthropic key, whatever the default model is. Only a
+  Mistral default model runs it itself, so that nothing goes to a provider outside the EU.
   Our own pipeline uses no tools.
 - The web designer adds empty margin bands on every save; `LayoutFingerprint` skips them.
   It also saves the cells of a cross tab in another order; the fingerprint reads them by position.
@@ -142,6 +145,9 @@ Create `appsettings.Development.json` in the ReportDesigner project:
   "OpenAI": {
     "ApiKey": ""
   },
+  "Mistral": {
+    "ApiKey": ""
+  },
   "Database": {
     "ConnectionString": "Host=localhost;Port=5432;Database=xafaireportdesigner;Username=xaf;Password=xaf123",
     "XpoConnectionString": "XpoProvider=Postgres;Server=localhost;Port=5432;User ID=xaf;Password=xaf123;Database=xafaireportdesigner;Encoding=UNICODE"
@@ -150,4 +156,4 @@ Create `appsettings.Development.json` in the ReportDesigner project:
 ```
 
 The key of the default model's provider is required; without it the app does not start and says which
-setting is missing. The other key only adds that provider's models to the dropdown.
+setting is missing. Another key only adds that provider's models to the dropdown.

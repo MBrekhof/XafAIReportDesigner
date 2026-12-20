@@ -23,7 +23,7 @@ static class Program
         AIModels models;
         try
         {
-            models = new AIModels(configuration["Anthropic:ApiKey"], configuration["OpenAI:ApiKey"], configuration["AI:GenerateModel"]);
+            models = new AIModels(configuration["Anthropic:ApiKey"], configuration["OpenAI:ApiKey"], configuration["Mistral:ApiKey"], configuration["AI:GenerateModel"]);
         }
         catch (InvalidOperationException ex)
         {

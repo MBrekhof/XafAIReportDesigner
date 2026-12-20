@@ -89,7 +89,14 @@ When asked for quantity and revenue side by side, all three often made two cross
 
 **EU processing.** Mistral's documentation says that its standard address, `api.mistral.ai`, does not commit to a location. `api.eu.mistral.ai` does, for requests and answers, at 10% extra. Account data, usage figures and other operational data may still be handled elsewhere. `AIModels` always uses the EU address, and all three models are available there.
 
-**Not tested:** Modify via AI, "Fix Issues with AI", and lower reasoning settings. Answers were not cut off without an output limit, as Claude's were: a test answer of 3,773 tokens came back whole.
+**Modify and "Fix Issues with AI" (RPT-031, the same day, mistral-5-flash, on the development database).**
+
+- **Modify:** the five kinds of change that were used for the other models, 8 runs each: the change was made and the rest left alone in 40 of 40 runs.
+- **"Fix Issues with AI", a misspelled field:** the right repair in 10 of 10 runs, in 5 to 8 seconds, and the error was gone after Apply. claude-opus-5-5: 4 of 4, 10 to 11 seconds.
+- **"Fix Issues with AI", a misspelled relation:** advice without a change to apply, on mistral-5-flash and on claude-opus-5-5 (4 of 4, 12 to 15 seconds). On Mistral the time varies a lot: usually 9 to 36 seconds, once 89. In a first series of 10 runs, 4 had no answer within the 40 seconds that the test waited; in a second series of 8, with a longer wait, all 8 answered.
+- It needed two corrections in `AIModels`. Mistral refuses an answer schema next to a forced tool call, and it sometimes comments on a tool call, which DevExpress then puts in front of the JSON answer and cannot read.
+
+**Not tested:** lower reasoning settings. Answers were not cut off without an output limit, as Claude's were: a test answer of 3,773 tokens came back whole.
 
 ## The risk in our pipeline: totals at the wrong level
 
