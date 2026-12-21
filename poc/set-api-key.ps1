@@ -9,7 +9,7 @@ $key = (New-Object Net.NetworkCredential('', $secure)).Password.Trim()
 $format = switch ($Provider) {
     'Anthropic' { '^sk-ant-[A-Za-z0-9_-]+$' }
     'OpenAI'    { '^sk-[A-Za-z0-9_-]{20,}$' }
-    'Google'    { '^AIza[A-Za-z0-9_-]{20,}$' }
+    'Google'    { '^[A-Za-z0-9_.-]{20,}$' }
     default     { '^[A-Za-z0-9_-]{20,}$' }
 }
 if ($key -notmatch $format) { Write-Host "That does not look like a key of $Provider. Nothing changed."; exit 1 }
@@ -17,7 +17,7 @@ if ($key -notmatch $format) { Write-Host "That does not look like a key of $Prov
 $pattern = '("' + $Provider + '"\s*:\s*\{\s*"ApiKey"\s*:\s*")[^"]*(")'
 foreach ($file in $files) {
     $text = [IO.File]::ReadAllText($file)
-    if ($text -match $pattern) { $text = [regex]::Replace($text, $pattern, ('${1}' + $key + '${2}')) }
+    if ($text -match $pattern) { $text = [regex]::Replace($text, $pattern, { param($m) $m.Groups[1].Value + $key + $m.Groups[2].Value }) }
     else { $text = ([regex]'\{').Replace($text, "{`r`n  `"$Provider`": {`r`n    `"ApiKey`": `"$key`"`r`n  },", 1) }
 
     if (($text | ConvertFrom-Json).$Provider.ApiKey -ne $key) { Write-Host "The result would not be valid. Not changed: $file"; continue }
