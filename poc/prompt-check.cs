@@ -11,9 +11,9 @@ using XafAIReportDesigner.Module.Services;
 var service = new ReflectionSchemaDiscoveryService(typeof(XafAIReportDesigner.Module.Attributes.AIVisibleAttribute).Assembly);
 var system = ReportSpecTranslator.BuildSystemPrompt(service.GenerateDataSourceSchema() + "\n" + SchemaSqlDataSourceFactory.DescribeDataMembers(service.Schema));
 var config = JsonDocument.Parse(File.ReadAllText("XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/appsettings.Development.json")).RootElement;
-string? Key(string provider) => config.TryGetProperty(provider, out var p) ? p.GetProperty("ApiKey").GetString() : null;
-var models = new AIModels(Key("Anthropic"), Key("OpenAI"), Key("Mistral"), args.Length > 1 ? args[1] : null);
-var client = models.CreateChatClient(models.Default);
+string? Key(string provider) => config.TryGetProperty(provider, out var p) && p.TryGetProperty("ApiKey", out var k) ? k.GetString() : null;
+var models = new AIModels(Key("Anthropic"), Key("OpenAI"), Key("Mistral"), args.Length > 1 ? args[1] : null, Key("Google"));
+using var client = models.CreateChatClient(models.Default);
 var parameters = new PostgreSqlConnectionParameters("localhost", 5432, "xafaireportdesigner", "xaf", "xaf123");
 (string Prompt, string Owner)[] cases =
 [

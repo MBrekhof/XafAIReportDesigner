@@ -1,8 +1,6 @@
 using System.IO;
-using System.Text;
 using DevExpress.AIIntegration;
 using DevExpress.AIIntegration.WinForms.Reporting;
-using DevExpress.DataAccess.ConnectionParameters;
 using DevExpress.DataAccess.Sql;
 using DevExpress.DataAccess.Wizard.Model;
 using DevExpress.DataAccess.Wizard.Services;
@@ -11,7 +9,6 @@ using DevExpress.XtraBars;
 using DevExpress.XtraBars.Ribbon;
 using DevExpress.XtraReports.UI;
 using DevExpress.XtraReports.UserDesigner;
-using Npgsql;
 using XafAIReportDesigner.Module.Services;
 
 namespace XafAIReportDesigner.ReportDesigner;
@@ -23,7 +20,7 @@ namespace XafAIReportDesigner.ReportDesigner;
 /// </summary>
 public sealed class AIReportDesignerForm : XRDesignRibbonForm
 {
-    private const string AppConnectionName = "XafAIReportDesigner";
+    private const string AppConnectionName = SchemaSqlDataSourceFactory.AppConnectionName;
 
     private readonly string _connectionString;
     private readonly ReportDataV2Store _store;
@@ -31,6 +28,9 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
     private readonly AIModels _models;
     private readonly BehaviorManager _behaviors = new();
     private BarEditItem? _modelItem;
+    private BarButtonItem? _generateItem;
+    private BarButtonItem? _modifyItem;
+    private bool _aiRunning;
 
     public AIReportDesignerForm(string connectionString, ReflectionSchemaDiscoveryService schemaService,
         AIModels models)
@@ -93,16 +93,16 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
         // JSON, the deterministic ReportSpecTranslator builds the layout. Any model works —
         // unlike the DX CTP behaviors above, which require gpt-5.2 and minutes per roll.
         var aiGroup = new RibbonPageGroup("AI");
-        var generateItem = new BarButtonItem(ribbon.Manager, "Generate from Prompt");
-        generateItem.ItemClick += OnGenerateFromPrompt;
-        aiGroup.ItemLinks.Add(generateItem);
+        _generateItem = new BarButtonItem(ribbon.Manager, "Generate from Prompt");
+        _generateItem.ItemClick += OnGenerateFromPrompt;
+        aiGroup.ItemLinks.Add(_generateItem);
 
         // Spec-level modification: the LLM edits the report's embedded spec JSON, the
         // translator rebuilds — structural edits (move a column) are just array edits,
         // so the DX chat's "claimed success, no change" failure mode cannot occur.
-        var modifyItem = new BarButtonItem(ribbon.Manager, "Modify via AI");
-        modifyItem.ItemClick += OnModifyViaAI;
-        aiGroup.ItemLinks.Add(modifyItem);
+        _modifyItem = new BarButtonItem(ribbon.Manager, "Modify via AI");
+        _modifyItem.ItemClick += OnModifyViaAI;
+        aiGroup.ItemLinks.Add(_modifyItem);
 
         var modelCombo = new DevExpress.XtraEditors.Repository.RepositoryItemComboBox();
         modelCombo.Items.AddRange(_models.Available);
@@ -122,18 +122,19 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
 
     private async void OnGenerateFromPrompt(object? sender, ItemClickEventArgs e)
     {
+        if (_aiRunning) return;
         var prompt = PromptForText("Generate Report from Prompt",
-            "Describe the report (the AI receives the full schema incl. relationships):");
+            "Describe the report (the AI receives the full schema incl. relationships):", "Generate");
         if (string.IsNullOrWhiteSpace(prompt)) return;
 
-        var schemaText = _schemaService.GenerateDataSourceSchema() + "\n" +
-            SchemaSqlDataSourceFactory.DescribeDataMembers(_schemaService.Schema);
+        var schemaText = SchemaSqlDataSourceFactory.BuildSchemaText(_schemaService);
         await RunSpecPipelineAsync("AI Report Generation",
             ReportSpecTranslator.BuildSystemPrompt(schemaText), prompt, prompt);
     }
 
     private async void OnModifyViaAI(object? sender, ItemClickEventArgs e)
     {
+        if (_aiRunning) return;
         var current = ActiveDesignPanel?.Report;
         if (current == null)
         {
@@ -162,11 +163,10 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
             return;
 
         var change = PromptForText("Modify Report via AI",
-            "Describe the change (e.g. \"move the quantity column to the first position\"):");
+            "Describe the change (e.g. \"move the quantity column to the first position\"):", "Modify");
         if (string.IsNullOrWhiteSpace(change)) return;
 
-        var schemaText = _schemaService.GenerateDataSourceSchema() + "\n" +
-            SchemaSqlDataSourceFactory.DescribeDataMembers(_schemaService.Schema);
+        var schemaText = SchemaSqlDataSourceFactory.BuildSchemaText(_schemaService);
         current.Extensions.TryGetValue(ReportSpecTranslator.PromptExtensionKey, out var originalPrompt);
         var newReport = await RunSpecPipelineAsync("Modify via AI",
             ReportSpecTranslator.BuildModifySystemPrompt(schemaText, currentSpec), change,
@@ -182,6 +182,9 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
         string userPrompt, string promptToEmbed)
     {
         var model = _modelItem?.EditValue as string is { Length: > 0 } m ? m : _models.Default;
+        _aiRunning = true;
+        if (_generateItem != null) _generateItem.Enabled = false;
+        if (_modifyItem != null) _modifyItem.Enabled = false;
 
         using var statusForm = new Form
         {
@@ -196,15 +199,21 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
         statusForm.Show(this);
 
         var started = DateTime.Now;
-        void SetStatus(string s) => statusLabel.Text = $"[{DateTime.Now - started:mm\\:ss}] {s}";
+        void SetStatus(string s)
+        {
+            var text = $"[{DateTime.Now - started:mm\\:ss}] {s}";
+            if (statusLabel.IsDisposed) return;
+            if (statusLabel.InvokeRequired) statusLabel.BeginInvoke(() => { if (!statusLabel.IsDisposed) statusLabel.Text = text; });
+            else statusLabel.Text = text;
+        }
 
         try
         {
-            var chatClient = _models.CreateChatClient(model);
+            using var chatClient = _models.CreateChatClient(model);
 
             var result = await SpecPipeline.RollBestAsync(chatClient, _schemaService.Schema,
                 systemPrompt, userPrompt, promptToEmbed,
-                AppConnectionName, BuildConnectionParameters(_connectionString), SetStatus);
+                AppConnectionName, SchemaSqlDataSourceFactory.BuildConnectionParameters(_connectionString), SetStatus);
             var best = result.Report;
             var bestIssues = result.Issues;
 
@@ -236,10 +245,13 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
         finally
         {
             statusForm.Close();
+            _aiRunning = false;
+            if (_generateItem != null) _generateItem.Enabled = true;
+            if (_modifyItem != null) _modifyItem.Enabled = true;
         }
     }
 
-    private string? PromptForText(string title, string caption)
+    private string? PromptForText(string title, string caption, string okText)
     {
         using var dialog = new Form
         {
@@ -252,7 +264,7 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
         };
         var label = new Label { Text = caption, Dock = DockStyle.Top, Height = 30, Padding = new Padding(5) };
         var textBox = new TextBox { Multiline = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Vertical };
-        var okButton = new Button { Text = "Generate", DialogResult = DialogResult.OK, Dock = DockStyle.Bottom };
+        var okButton = new Button { Text = okText, DialogResult = DialogResult.OK, Dock = DockStyle.Bottom };
         dialog.Controls.Add(textBox);
         dialog.Controls.Add(label);
         dialog.Controls.Add(okButton);
@@ -352,7 +364,7 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
             report.SaveLayoutToXml(stream);
             var content = stream.ToArray();
 
-            _store.Save(reportName, content, ExtractDataTypeName(report));
+            _store.Save(reportName, content, SchemaSqlDataSourceFactory.ExtractDataTypeName(report, _schemaService.Schema));
             // Documented DX pattern for custom saving: otherwise closing still prompts to
             // save to a file (XRDesignPanel.ReportState docs).
             panel!.ReportState = ReportState.Saved;
@@ -366,7 +378,7 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
         }
     }
 
-    private static string? PromptForReportName(string defaultName)
+    private string? PromptForReportName(string defaultName)
     {
         using var dialog = new Form
         {
@@ -387,19 +399,7 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
         dialog.Controls.Add(okButton);
         dialog.AcceptButton = okButton;
 
-        return dialog.ShowDialog() == DialogResult.OK ? textBox.Text : null;
-    }
-
-    /// <summary>
-    /// XAF reads <c>ReportDataV2.DataTypeName</c> as a CLR type name (the business object the
-    /// report is "about"). The root DataMember names the master view; map it back to the
-    /// entity's CLR type, or leave the association empty for anything else (RPT-014).
-    /// </summary>
-    private string ExtractDataTypeName(XtraReport report)
-    {
-        var root = (report.DataMember ?? "").Split('.')[0];
-        var entity = _schemaService.Schema.Entities.FirstOrDefault(e => e.TableName == root);
-        return entity?.ClrType.FullName ?? "";
+        return dialog.ShowDialog(this) == DialogResult.OK ? textBox.Text : null;
     }
 
     /// <summary>
@@ -415,14 +415,8 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
                      .GetDataSources(report, includeSubReports: true).OfType<SqlDataSource>())
         {
             if (sqlDs.ConnectionName == AppConnectionName)
-                sqlDs.ConnectionParameters = BuildConnectionParameters(_connectionString);
+                sqlDs.ConnectionParameters = SchemaSqlDataSourceFactory.BuildConnectionParameters(_connectionString);
         }
-    }
-
-    private static PostgreSqlConnectionParameters BuildConnectionParameters(string npgsqlConnectionString)
-    {
-        var b = new NpgsqlConnectionStringBuilder(npgsqlConnectionString);
-        return new PostgreSqlConnectionParameters(b.Host, b.Port, b.Database, b.Username, b.Password);
     }
 
     /// <summary>
@@ -438,7 +432,7 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
         {
             _connection = new SqlDataConnection(
                 AppConnectionName,
-                BuildConnectionParameters(npgsqlConnectionString))
+                SchemaSqlDataSourceFactory.BuildConnectionParameters(npgsqlConnectionString))
             {
                 // Serialize only the name into report layouts; LoadConnection restores
                 // the full parameters (saved layouts never carry credentials).

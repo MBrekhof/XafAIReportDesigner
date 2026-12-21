@@ -30,14 +30,19 @@ var xpoConnectionString = builder.Configuration["Database:XpoConnectionString"]
 
 // Resolves the name-only connection in saved layouts at preview time.
 DefaultConnectionStringProvider.AssignConnectionStrings(
-    new Dictionary<string, string> { ["XafAIReportDesigner"] = xpoConnectionString });
+    new Dictionary<string, string> { [SchemaSqlDataSourceFactory.AppConnectionName] = xpoConnectionString });
 builder.Services.AddScoped<DevExpress.DataAccess.Wizard.Services.IConnectionProviderService>(
     _ => new AppConnectionProvider(connectionString));
 builder.Services.AddScoped<DevExpress.DataAccess.Web.IConnectionProviderFactory, AppConnectionProviderFactory>();
 
 builder.Services.AddSingleton(new ReflectionSchemaDiscoveryService(
     typeof(XafAIReportDesigner.Module.Attributes.AIVisibleAttribute).Assembly));
-var models = new AIModels(builder.Configuration["Anthropic:ApiKey"], builder.Configuration["OpenAI:ApiKey"], builder.Configuration["Mistral:ApiKey"], builder.Configuration["AI:GenerateModel"]);
+var models = new AIModels(
+    builder.Configuration["Anthropic:ApiKey"],
+    builder.Configuration["OpenAI:ApiKey"],
+    builder.Configuration["Mistral:ApiKey"],
+    builder.Configuration["AI:GenerateModel"],
+    builder.Configuration["Google:ApiKey"]);
 builder.Services.AddSingleton(models);
 builder.Services.AddSingleton(sp => new AIReportService(
     sp.GetRequiredService<ReflectionSchemaDiscoveryService>(),

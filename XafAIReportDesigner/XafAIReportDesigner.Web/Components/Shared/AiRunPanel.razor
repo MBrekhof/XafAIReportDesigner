@@ -90,6 +90,7 @@
     TimeSpan _elapsed;
     readonly List<string> _failures = [];
     System.Threading.Timer? _timer;
+    CancellationTokenSource? _runCts;
     DateTime _started;
 
     async Task Run()
@@ -99,14 +100,21 @@
         _error = null; _failures.Clear(); _status = "Starting…"; _elapsed = TimeSpan.Zero;
         await SetRunning(true);
         _started = DateTime.UtcNow;
+        _runCts?.Dispose();
+        _runCts = new CancellationTokenSource();
+        var ct = _runCts.Token;
         // Tick on the threadpool, mutate + render on the renderer's sync context.
         _timer = new System.Threading.Timer(_ => { if (!_disposed) _ = InvokeAsync(() => { if (_disposed) return; _elapsed = DateTime.UtcNow - _started; StateHasChanged(); }); }, null, 1000, 1000);
         try
         {
             var result = IsModify
-                ? await Ai.ModifyAsync(ReportName!, Text, Ui.Model, Store, SetStatus)
-                : await Ai.GenerateAsync(Text, Ui.Model, NewName.Trim(), Store, SetStatus);
+                ? await Ai.ModifyAsync(ReportName!, Text, Ui.Model, Store, SetStatus, ct)
+                : await Ai.GenerateAsync(Text, Ui.Model, NewName.Trim(), Store, SetStatus, ct);
             if (result.Success) _result = result; else _error = result.Message;
+        }
+        catch (OperationCanceledException) when (_disposed)
+        {
+            // User navigated away — drop the result instead of persisting in the background.
         }
         catch (Exception ex)
         {
@@ -115,6 +123,7 @@
         finally
         {
             _timer?.Dispose(); _timer = null;
+            _runCts?.Dispose(); _runCts = null;
             await SetRunning(false);
         }
     }
@@ -145,5 +154,11 @@
     }
 
     bool _disposed;
-    public void Dispose() { _disposed = true; _timer?.Dispose(); }
+    public void Dispose()
+    {
+        _disposed = true;
+        _runCts?.Cancel();
+        _runCts?.Dispose();
+        _timer?.Dispose();
+    }
 }

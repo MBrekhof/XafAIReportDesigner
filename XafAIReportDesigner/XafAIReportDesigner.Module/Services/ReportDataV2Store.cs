@@ -27,10 +27,28 @@ namespace XafAIReportDesigner.Module.Services
         {
             using var conn = Open();
             using var cmd = new NpgsqlCommand(
-                "SELECT \"DisplayName\", \"IsPredefined\" FROM \"ReportDataV2\" WHERE \"DisplayName\" IS NOT NULL ORDER BY \"DisplayName\"", conn);
+                "SELECT \"DisplayName\", \"IsPredefined\" FROM \"ReportDataV2\" WHERE \"DisplayName\" IS NOT NULL AND \"GCRecord\" IS NULL ORDER BY \"DisplayName\"", conn);
             using var reader = cmd.ExecuteReader();
             var rows = new List<(string, bool)>();
             while (reader.Read()) rows.Add((reader.GetString(0), reader.GetBoolean(1)));
+            return rows;
+        }
+
+        /// <summary>
+        /// Names, predefined flag, and whether the layout carries an embedded AI spec — one query,
+        /// no layout blobs transferred over the wire and no XtraReport deserialization per row.
+        /// </summary>
+        public IReadOnlyList<(string Name, bool IsPredefined, bool IsAi)> ListSummaries()
+        {
+            using var conn = Open();
+            using var cmd = new NpgsqlCommand(
+                "SELECT \"DisplayName\", \"IsPredefined\", " +
+                "COALESCE(NOT \"IsPredefined\" AND position(convert_to(@specMarker, 'UTF8') in \"Content\") > 0, false) " +
+                "FROM \"ReportDataV2\" WHERE \"DisplayName\" IS NOT NULL AND \"GCRecord\" IS NULL ORDER BY \"DisplayName\"", conn);
+            cmd.Parameters.AddWithValue("specMarker", $"Key=\"{ReportSpecTranslator.SpecExtensionKey}\"");
+            using var reader = cmd.ExecuteReader();
+            var rows = new List<(string, bool, bool)>();
+            while (reader.Read()) rows.Add((reader.GetString(0), reader.GetBoolean(1), reader.GetBoolean(2)));
             return rows;
         }
 
@@ -39,7 +57,7 @@ namespace XafAIReportDesigner.Module.Services
         {
             using var conn = Open();
             using var cmd = new NpgsqlCommand(
-                "DELETE FROM \"ReportDataV2\" WHERE \"DisplayName\" = @name AND NOT \"IsPredefined\"", conn);
+                "DELETE FROM \"ReportDataV2\" WHERE \"DisplayName\" = @name AND NOT \"IsPredefined\" AND \"GCRecord\" IS NULL", conn);
             cmd.Parameters.AddWithValue("name", name);
             return cmd.ExecuteNonQuery() > 0;
         }
@@ -49,16 +67,17 @@ namespace XafAIReportDesigner.Module.Services
         /// <paramref name="expected"/>. False means someone saved in between (designer, WinForms,
         /// another tab) — the caller keeps their work and saves elsewhere.
         /// </summary>
-        public bool SaveIfUnchanged(string name, byte[] layout, byte[] expected)
+        public bool SaveIfUnchanged(string name, byte[] layout, byte[] expected, string? dataTypeName = null)
         {
             Validate(name);
             using var conn = Open();
             using var cmd = new NpgsqlCommand(
-                "UPDATE \"ReportDataV2\" SET \"Content\" = @content WHERE \"DisplayName\" = @name " +
-                "AND \"Content\" = @expected AND NOT \"IsPredefined\"", conn);
+                "UPDATE \"ReportDataV2\" SET \"Content\" = @content, \"DataTypeName\" = COALESCE(@dataType, \"DataTypeName\") " +
+                "WHERE \"DisplayName\" = @name AND \"Content\" = @expected AND NOT \"IsPredefined\" AND \"GCRecord\" IS NULL", conn);
             cmd.Parameters.AddWithValue("name", name);
             cmd.Parameters.AddWithValue("content", layout);
             cmd.Parameters.AddWithValue("expected", expected);
+            cmd.Parameters.AddWithValue("dataType", (object?)dataTypeName ?? DBNull.Value);
             return cmd.ExecuteNonQuery() > 0;
         }
 
@@ -68,7 +87,13 @@ namespace XafAIReportDesigner.Module.Services
         public (bool Exists, bool IsPredefined) Find(string name)
         {
             using var conn = Open();
-            using var cmd = new NpgsqlCommand("SELECT \"IsPredefined\" FROM \"ReportDataV2\" WHERE \"DisplayName\" = @name", conn);
+            return Find(conn, name);
+        }
+
+        private static (bool Exists, bool IsPredefined) Find(NpgsqlConnection conn, string name)
+        {
+            using var cmd = new NpgsqlCommand(
+                "SELECT \"IsPredefined\" FROM \"ReportDataV2\" WHERE \"DisplayName\" = @name AND \"GCRecord\" IS NULL", conn);
             cmd.Parameters.AddWithValue("name", name);
             return cmd.ExecuteScalar() is bool predefined ? (true, predefined) : (false, false);
         }
@@ -76,7 +101,8 @@ namespace XafAIReportDesigner.Module.Services
         public byte[]? Load(string name)
         {
             using var conn = Open();
-            using var cmd = new NpgsqlCommand("SELECT \"Content\" FROM \"ReportDataV2\" WHERE \"DisplayName\" = @name", conn);
+            using var cmd = new NpgsqlCommand(
+                "SELECT \"Content\" FROM \"ReportDataV2\" WHERE \"DisplayName\" = @name AND \"GCRecord\" IS NULL", conn);
             cmd.Parameters.AddWithValue("name", name);
             return cmd.ExecuteScalar() as byte[];
         }
@@ -94,16 +120,32 @@ namespace XafAIReportDesigner.Module.Services
         {
             Validate(name);
             using var conn = Open();
+            if (Update(conn, name, layout, dataTypeName) > 0) return;
+            if (Find(conn, name).IsPredefined)
+                throw new InvalidOperationException($"'{name}' is a predefined XAF report and cannot be overwritten.");
+            try
+            {
+                Insert(conn, name, layout, dataTypeName ?? "");
+            }
+            catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+            {
+                // Lost a concurrent insert race for a new name — update the winning non-predefined row.
+                if (Update(conn, name, layout, dataTypeName) > 0) return;
+                if (Find(conn, name).IsPredefined)
+                    throw new InvalidOperationException($"'{name}' is a predefined XAF report and cannot be overwritten.", ex);
+                throw;
+            }
+        }
+
+        private static int Update(NpgsqlConnection conn, string name, byte[] layout, string? dataTypeName)
+        {
             using var update = new NpgsqlCommand(
                 "UPDATE \"ReportDataV2\" SET \"Content\" = @content, \"DataTypeName\" = COALESCE(@dataType, \"DataTypeName\") " +
-                "WHERE \"DisplayName\" = @name AND NOT \"IsPredefined\"", conn);
+                "WHERE \"DisplayName\" = @name AND NOT \"IsPredefined\" AND \"GCRecord\" IS NULL", conn);
             update.Parameters.AddWithValue("name", name);
             update.Parameters.AddWithValue("content", layout);
             update.Parameters.AddWithValue("dataType", (object?)dataTypeName ?? DBNull.Value);
-            if (update.ExecuteNonQuery() > 0) return;
-            if (Find(name).IsPredefined)
-                throw new InvalidOperationException($"'{name}' is a predefined XAF report and cannot be overwritten.");
-            Insert(conn, name, layout, dataTypeName ?? "");
+            return update.ExecuteNonQuery();
         }
 
         private static void Insert(NpgsqlConnection conn, string name, byte[] layout, string dataTypeName)

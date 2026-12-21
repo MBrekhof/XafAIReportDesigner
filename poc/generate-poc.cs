@@ -21,15 +21,14 @@ var connString = "Host=localhost;Port=5432;Database=xafaireportdesigner;Username
 var reportName = Environment.GetEnvironmentVariable("REPORT_NAME") ?? "PoC-Invoice";
 
 var config = JsonDocument.Parse(File.ReadAllText(
-    @"C:\projects\XafAIReportDesigner\XafAIReportDesigner\XafAIReportDesigner.ReportDesigner\appsettings.Development.json"));
-string? Key(string provider) => config.RootElement.TryGetProperty(provider, out var p) ? p.GetProperty("ApiKey").GetString() : null;
-var models = new AIModels(Key("Anthropic"), Key("OpenAI"), Key("Mistral"), Environment.GetEnvironmentVariable("MODEL_OVERRIDE"));
+    "XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/appsettings.Development.json"));
+string? Key(string provider) => config.RootElement.TryGetProperty(provider, out var p) && p.TryGetProperty("ApiKey", out var k) ? k.GetString() : null;
+var models = new AIModels(Key("Anthropic"), Key("OpenAI"), Key("Mistral"), Environment.GetEnvironmentVariable("MODEL_OVERRIDE"), Key("Google"));
 var model = models.Default;
 
 var schemaService = new ReflectionSchemaDiscoveryService(
     typeof(XafAIReportDesigner.Module.Attributes.AIVisibleAttribute).Assembly);
-var schemaText = schemaService.GenerateDataSourceSchema() + "\n" +
-    SchemaSqlDataSourceFactory.DescribeDataMembers(schemaService.Schema);
+var schemaText = SchemaSqlDataSourceFactory.BuildSchemaText(schemaService);
 
 var userPrompt =
     "Create an invoice report. One invoice per page. " +
@@ -38,7 +37,7 @@ var userPrompt =
     "At the bottom of each invoice: subtotal, 21% VAT, and grand total.";
 
 var stopwatch = Stopwatch.StartNew();
-var chatClient = models.CreateChatClient(model);
+using var chatClient = models.CreateChatClient(model);
 
 Console.WriteLine($"[1] Model: {model} (via LLMTornado). Requesting spec…");
 var systemPrompt = ReportSpecTranslator.BuildSystemPrompt(schemaText);

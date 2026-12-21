@@ -24,6 +24,10 @@ try
     Assert(store.Load(name)!.SequenceEqual(v2), "…and the row is untouched");
 
     Assert(store.List().Any(r => r.Name == name && !r.IsPredefined), "List reports the row as not predefined");
+    Assert(store.ListSummaries().Any(r => r.Name == name && !r.IsPredefined && !r.IsAi), "ListSummaries reports a plain layout as not AI");
+    byte[] aiBytes = System.Text.Encoding.UTF8.GetBytes($"<XtraReportsLayoutSerializer><Extensions><Item1 Key=\"{ReportSpecTranslator.SpecExtensionKey}\" Value=\"{{}}\" /></Extensions></XtraReportsLayoutSerializer>");
+    Assert(store.SaveIfUnchanged(name, aiBytes, expected: v2, dataTypeName: "Example.Type"), "SaveIfUnchanged accepts DataTypeName and writes AI layout");
+    Assert(store.ListSummaries().Any(r => r.Name == name && !r.IsPredefined && r.IsAi), "ListSummaries detects AI spec without deserializing layout");
     Assert(store.Delete(name), "Delete removes it");
     Assert(!store.Exists(name), "…and it is gone");
     Assert(!store.Delete(name), "Delete of a missing row returns false");

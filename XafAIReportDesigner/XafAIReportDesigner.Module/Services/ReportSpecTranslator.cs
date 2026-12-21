@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using DevExpress.Data.Filtering;
 using DevExpress.DataAccess.ConnectionParameters;
 using DevExpress.DataAccess.Sql;
+using DevExpress.Drawing;
 using DevExpress.XtraReports.Parameters;
 using DevExpress.XtraReports.UI;
 using DevExpress.XtraReports.UI.CrossTab;
@@ -285,7 +286,7 @@ Expression rules (DevExpress criteria language):
             header.Controls.Add(new XRLabel
             {
                 Text = spec.Title, WidthF = PageWidth, HeightF = 30,
-                Font = new Font("Segoe UI", 16, FontStyle.Bold),
+                Font = new DXFont("Segoe UI", 16, DXFontStyle.Bold),
             });
             report.Bands.Add(header);
 
@@ -392,7 +393,7 @@ Expression rules (DevExpress criteria language):
                     {
                         // Above the column headers (a higher level is further out), and not alone at the bottom of a page.
                         var title = new GroupHeaderBand { Name = "title_" + level.Relation + suffix, HeightF = hasTitle ? 34 : 12, Level = 1, GroupUnion = GroupUnion.WithFirstDetail };
-                        if (hasTitle) title.Controls.Add(new XRLabel { Text = list.Title, WidthF = PageWidth, HeightF = 22, TopF = 10, Font = new Font("Segoe UI", 11, FontStyle.Bold) });
+                        if (hasTitle) title.Controls.Add(new XRLabel { Text = list.Title, WidthF = PageWidth, HeightF = 22, TopF = 10, Font = new DXFont("Segoe UI", 11, DXFontStyle.Bold) });
                         band.Bands.Add(title);
                     }
 
@@ -469,7 +470,7 @@ Expression rules (DevExpress criteria language):
             float y = 4;
             foreach (var total in totals)
             {
-                var font = new Font("Segoe UI", 9.75f, total == totals[^1] ? FontStyle.Bold : FontStyle.Regular);
+                var font = new DXFont("Segoe UI", 9.75f, total == totals[^1] ? DXFontStyle.Bold : DXFontStyle.Regular);
                 footer.Controls.Add(new XRLabel
                 {
                     Text = total.Label, WidthF = 200, HeightF = 20, TopF = y, LeftF = pageWidth - 360,
@@ -638,7 +639,7 @@ Expression rules (DevExpress criteria language):
                 var cell = new XRTableCell
                 {
                     WidthF = i == wideIndex ? unit * 2 : unit,
-                    Font = new Font("Segoe UI", 9.75f, isHeader ? FontStyle.Bold : FontStyle.Regular),
+                    Font = new DXFont("Segoe UI", 9.75f, isHeader ? DXFontStyle.Bold : DXFontStyle.Regular),
                     TextAlignment = column.RightAlign
                         ? DevExpress.XtraPrinting.TextAlignment.MiddleRight
                         : DevExpress.XtraPrinting.TextAlignment.MiddleLeft,
@@ -681,7 +682,7 @@ Expression rules (DevExpress criteria language):
             float y = 4;
             foreach (var field in fields)
             {
-                var label = new XRLabel { WidthF = pageWidth, HeightF = 20, TopF = y, Font = new Font("Segoe UI", 9.75f) };
+                var label = new XRLabel { WidthF = pageWidth, HeightF = 20, TopF = y, Font = new DXFont("Segoe UI", 9.75f) };
                 label.ExpressionBindings.Add(new ExpressionBinding("Text", WithLabel(field)));
                 band.Controls.Add(label);
                 y += 22;

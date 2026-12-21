@@ -13,7 +13,7 @@ namespace XafAIReportDesigner.Module.BusinessObjects
     [ImageName("BO_Employee")]
     [DefaultProperty(nameof(FullName))]
     [AIVisible]
-    [AIDescription("Staff members with department and territory assignments")]
+    [AIDescription("Staff members with territory assignments")]
     [Table("Employees")]
     public class Employee : BaseObject
     {
@@ -37,6 +37,7 @@ namespace XafAIReportDesigner.Module.BusinessObjects
         [AIVisible(false)]
         public virtual Guid? ReportsToId { get; set; }
 
+        [AIVisible(false)]
         [ForeignKey(nameof(ReportsToId))]
         public virtual Employee ReportsTo { get; set; }
 

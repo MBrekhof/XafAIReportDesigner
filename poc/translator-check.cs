@@ -284,12 +284,59 @@ void Fails(ReportSpec s, string message)
     Assert(false, $"fails the roll: {message}", []);
 }
 
-// AIModels (RPT-031): a model is offered when its provider has a key, and a missing key is named.
+// AIModels (RPT-031 + Google): a model is offered when its provider has a key, and a missing key is named.
 Assert(new AIModels("k", null, "k", null).Available is [ "claude-opus-5-5", .., "mistral-5-flash" ] both && !both.Any(m => m.StartsWith("gpt-")),
     "models are offered for the keys that are set", []);
 Assert(new AIModels(null, null, "k", "mistral-5-flash").Available is ["mistral-5-flash"], "Mistral works as the only provider", []);
 try { new AIModels("k", "k", null, "mistral-5-flash"); Assert(false, "a Mistral default without its key is refused", []); }
 catch (InvalidOperationException ex) { Assert(ex.Message.Contains("Mistral:ApiKey"), "a missing Mistral key is named", [ex.Message]); }
+
+var googleOnly = new AIModels(null, null, null, "gemini-2.5-flash", "k");
+Assert(googleOnly.Available is ["gemini-2.5-flash", "gemini-2.5-pro"], "Google works as the only provider", googleOnly.Available);
+using (var googleFix = googleOnly.CreateFixIssuesClient())
+    Assert(googleFix != null, "Google-only default creates Fix Issues client without needing other provider keys", []);
+try { new AIModels("k", "k", "k", "gemini-2.5-flash", null); Assert(false, "a Google default without its key is refused", []); }
+catch (InvalidOperationException ex) { Assert(ex.Message.Contains("Google:ApiKey"), "a missing Google key is named", [ex.Message]); }
+
+// Schema hygiene: ReportsTo is marked [AIVisible(false)] so it must not appear in schema text.
+Assert(!schemaService.GenerateDataSourceSchema().Contains("ReportsToId"),
+    "self-referencing [AIVisible(false)] Employee.ReportsTo is excluded from schema text", []);
+
+// ExtractDataTypeName maps root DataMember back to the entity's CLR type.
+Assert(SchemaSqlDataSourceFactory.ExtractDataTypeName(report, schema) == typeof(XafAIReportDesigner.Module.BusinessObjects.Invoice).FullName,
+    "ExtractDataTypeName resolves Invoices to Invoice CLR type", [SchemaSqlDataSourceFactory.ExtractDataTypeName(report, schema)]);
+
+// Multi-FK disambiguation: two FKs from the same owner table to the same target table get distinct relation names and FK columns.
+var multiSchema = new SchemaInfo
+{
+    Entities =
+    [
+        new EntityInfo
+        {
+            Name = "Person", TableName = "People",
+            Properties = [new EntityPropertyInfo { Name = "Name", ColumnName = "Name", ClrType = typeof(string) }],
+        },
+        new EntityInfo
+        {
+            Name = "Ticket", TableName = "Tickets",
+            Properties = [new EntityPropertyInfo { Name = "Title", ColumnName = "Title", ClrType = typeof(string) }],
+            Relationships =
+            [
+                new RelationshipInfo { PropertyName = "Creator", TargetEntity = "Person", IsCollection = false },
+                new RelationshipInfo { PropertyName = "Assignee", TargetEntity = "Person", IsCollection = false },
+            ],
+        },
+    ],
+};
+var multiRels = SchemaSqlDataSourceFactory.BuildRelationMap(multiSchema);
+Assert(multiRels.TryGetValue(("Tickets", "TicketsCreator"), out var t1) && t1 == "People"
+    && multiRels.TryGetValue(("Tickets", "TicketsAssignee"), out var t2) && t2 == "People"
+    && multiRels.TryGetValue(("People", "PeopleTicketsCreator"), out var t3) && t3 == "Tickets"
+    && multiRels.TryGetValue(("People", "PeopleTicketsAssignee"), out var t4) && t4 == "Tickets",
+    "multiple FKs between the same two tables get disambiguated relation names", multiRels.Keys.Select(k => $"{k.Master}.{k.RelationName}"));
+Assert(SchemaSqlDataSourceFactory.KeyColumnForRelation(multiSchema, "Tickets", "TicketsCreator") == "CreatorId"
+    && SchemaSqlDataSourceFactory.KeyColumnForRelation(multiSchema, "Tickets", "TicketsAssignee") == "AssigneeId",
+    "KeyColumnForRelation resolves each disambiguated relation to its own FK column", []);
 
 Console.WriteLine("translator-check: all assertions passed");
 return 0;

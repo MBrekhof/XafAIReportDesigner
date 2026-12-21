@@ -13,14 +13,20 @@ namespace XafAIReportDesigner.Module.Services
     /// </summary>
     public sealed class AIModels
     {
-        private readonly string? _anthropicKey, _openAiKey, _mistralKey;
+        private readonly string? _anthropicKey, _openAiKey, _mistralKey, _googleKey;
 
-        public AIModels(string? anthropicKey, string? openAiKey, string? mistralKey, string? defaultModel)
+        public AIModels(string? anthropicKey, string? openAiKey, string? mistralKey, string? defaultModel, string? googleKey = null)
         {
-            (_anthropicKey, _openAiKey, _mistralKey) = (anthropicKey, openAiKey, mistralKey);
-            Default = string.IsNullOrWhiteSpace(defaultModel) ? "claude-opus-5-5" : defaultModel;
+            (_anthropicKey, _openAiKey, _mistralKey, _googleKey) = (anthropicKey, openAiKey, mistralKey, googleKey);
+            Default = string.IsNullOrWhiteSpace(defaultModel) ? "claude-opus-5-5" : defaultModel.Trim();
             Key(Default); // a missing key must stop the start of the app, not the first report
-            string[] known = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6-luna", "gpt-6.2-sol", "gpt-5.4-mini", "mistral-5-flash"];
+            string[] known =
+            [
+                "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5",
+                "gpt-6-luna", "gpt-6.2-sol", "gpt-5.4-mini",
+                "mistral-5-flash",
+                "gemini-2.5-flash", "gemini-2.5-pro",
+            ];
             Available = known.Prepend(Default).Distinct().Where(HasKey).ToArray();
         }
 
@@ -35,8 +41,11 @@ namespace XafAIReportDesigner.Module.Services
             IChatClient client = IsMistral(model)
                 ? new TornadoApi(new Uri("https://api.eu.mistral.ai"), Key(model), LLmProviders.Mistral)
                     .AsChatClient(new ChatModel(model, LLmProviders.Mistral))
-                : new TornadoApi([new ProviderAuthentication(IsClaude(model) ? LLmProviders.Anthropic : LLmProviders.OpenAi, Key(model))])
-                    .AsChatClient(model);
+                : IsGoogle(model)
+                    ? new TornadoApi([new ProviderAuthentication(LLmProviders.Google, Key(model))])
+                        .AsChatClient(new ChatModel(model, LLmProviders.Google))
+                    : new TornadoApi([new ProviderAuthentication(IsClaude(model) ? LLmProviders.Anthropic : LLmProviders.OpenAi, Key(model))])
+                        .AsChatClient(model);
             // Two corrections for "Fix Issues with AI", which calls tools (RPT-031).
             if (IsMistral(model))
                 return client.AsBuilder().Use(async (messages, options, inner, cancel) =>
@@ -73,17 +82,22 @@ namespace XafAIReportDesigner.Module.Services
         /// <summary>
         /// For DevExpress's "Fix Issues with AI", which calls tools. gpt-6 models refuse those on the
         /// Chat Completions API that LLMTornado uses, so without a Claude key it runs on gpt-5.4-mini.
-        /// With a Mistral model as default it stays on that model: Mistral is there to keep data in the EU (RPT-031).
+        /// With a Mistral or Google model as default it stays on that model (RPT-031).
         /// </summary>
         public IChatClient CreateFixIssuesClient() =>
-            CreateChatClient(IsMistral(Default) ? Default : HasKey("claude-opus-5-5") ? "claude-opus-5-5" : "gpt-5.4-mini");
+            CreateChatClient(IsMistral(Default) || IsGoogle(Default) ? Default : HasKey("claude-opus-5-5") ? "claude-opus-5-5" : "gpt-5.4-mini");
 
         private static bool IsClaude(string model) => model.StartsWith("claude-", StringComparison.OrdinalIgnoreCase);
 
         private static bool IsMistral(string model) => model.StartsWith("mistral-", StringComparison.OrdinalIgnoreCase);
 
+        private static bool IsGoogle(string model) => model.StartsWith("gemini-", StringComparison.OrdinalIgnoreCase);
+
         private (string Provider, string? Key) KeyOf(string model) =>
-            IsClaude(model) ? ("Anthropic", _anthropicKey) : IsMistral(model) ? ("Mistral", _mistralKey) : ("OpenAI", _openAiKey);
+            IsClaude(model) ? ("Anthropic", _anthropicKey)
+            : IsMistral(model) ? ("Mistral", _mistralKey)
+            : IsGoogle(model) ? ("Google", _googleKey)
+            : ("OpenAI", _openAiKey);
 
         private bool HasKey(string model) => !string.IsNullOrWhiteSpace(KeyOf(model).Key);
 

@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+
+jobs:
+  build-and-check:
+    runs-on: windows-latest
+    env:
+      DEVEXPRESS_NUGET_FEED: ${{ secrets.DEVEXPRESS_NUGET_FEED }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check DevExpress NuGet feed secret
+        id: feed
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:DEVEXPRESS_NUGET_FEED)) {
+            Write-Host "::notice::DEVEXPRESS_NUGET_FEED secret is not configured; skipping restore/build (DevExpress 26.2 packages require a licensed feed)."
+            "available=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          } else {
+            "available=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          }
+
+      - name: Setup .NET 10
+        if: steps.feed.outputs.available == 'true'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Configure DevExpress NuGet source
+        if: steps.feed.outputs.available == 'true'
+        shell: pwsh
+        run: dotnet nuget add source $env:DEVEXPRESS_NUGET_FEED --name DevExpress
+
+      - name: Restore and Build
+        if: steps.feed.outputs.available == 'true'
+        run: dotnet build XafAIReportDesigner.slnx --configuration Release
+
+      - name: Run offline translator self-check
+        if: steps.feed.outputs.available == 'true'
+        run: dotnet run poc/translator-check.cs

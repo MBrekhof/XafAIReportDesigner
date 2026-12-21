@@ -12,14 +12,14 @@
     <PackageReference Include="DevExpress.Persistent.Base" Version="26.2.3" />
     <PackageReference Include="DevExpress.Persistent.BaseImpl.EFCore" Version="26.2.3" />
     <PackageReference Include="DevExpress.Reporting.Core" Version="26.2.3" />
-    <PackageReference Include="LlmTornado" Version="*" />
-    <PackageReference Include="LlmTornado.Microsoft.Extensions.AI" Version="*" />
+    <PackageReference Include="LlmTornado" Version="3.8.87" />
+    <PackageReference Include="LlmTornado.Microsoft.Extensions.AI" Version="1.1.74" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Proxies" Version="10.0.16" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16">
-      <PrivateAssets>none</PrivateAssets>
-      <IncludeAssets>all</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16" />
-    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.*" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
+    <PackageReference Include="OpenTelemetry.Api" Version="1.15.3" />
   </ItemGroup>
 </Project>

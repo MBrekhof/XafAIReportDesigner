@@ -7,9 +7,10 @@
 #:property NoWarn=$(NoWarn);OPENAI001
 
 // RPT-020: DevExpress prompt-to-report against our own pipeline. Same prompt, schema, database,
-// model, chat client and temperature. Costs OpenAI, Anthropic or Mistral credit; needs the xaf-postgres container.
+// model, chat client and temperature. Costs OpenAI, Anthropic, Mistral or Google credit; needs the xaf-postgres container.
 // A claude-* model needs Anthropic:ApiKey in the settings file below (poc/set-api-key.ps1 adds it),
-// a mistral-* model Mistral:ApiKey (poc/set-api-key.ps1 Mistral); it runs on the chat client of the apps.
+// a mistral-* model Mistral:ApiKey (poc/set-api-key.ps1 Mistral), a gemini-* model Google:ApiKey (poc/set-api-key.ps1 Google);
+// Mistral and Google run on the chat client of the apps.
 // Run:  dotnet run poc/dx-benchmark.cs -- <model> <ours|dx> <invoice|customers> <runs> <output folder>
 // Check the saved reports of a folder again, without a model:  dotnet run poc/dx-benchmark.cs -- recheck <folder>
 
@@ -48,8 +49,12 @@ Expected expected;
 var prompt = scenario == "invoice" ? InvoicePrompt : CustomersPrompt;
 
 var config = JsonDocument.Parse(File.ReadAllText(
-    @"C:\Projects\XafAIReportDesigner\XafAIReportDesigner\XafAIReportDesigner.ReportDesigner\appsettings.Development.json"));
-var apiKey = config.RootElement.GetProperty(model.StartsWith("claude-") ? "Anthropic" : model.StartsWith("mistral-") ? "Mistral" : "OpenAI").GetProperty("ApiKey").GetString()!;
+    "XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/appsettings.Development.json"));
+var providerName = model.StartsWith("claude-") ? "Anthropic"
+    : model.StartsWith("mistral-") ? "Mistral"
+    : model.StartsWith("gemini-") ? "Google"
+    : "OpenAI";
+var apiKey = recheck ? "" : config.RootElement.GetProperty(providerName).GetProperty("ApiKey").GetString()!;
 var parameters = new PostgreSqlConnectionParameters("localhost", 5432, "xafaireportdesigner", "xaf", "xaf123");
 var schemaService = new ReflectionSchemaDiscoveryService(
     typeof(XafAIReportDesigner.Module.Attributes.AIVisibleAttribute).Assembly);
@@ -93,6 +98,8 @@ for (int run = 1; run <= runs; run++)
         ? new Anthropic.AnthropicClient { ApiKey = apiKey }.AsIChatClient(model, 32000)
         : model.StartsWith("mistral-")
             ? new AIModels(null, null, apiKey, model).CreateChatClient(model)
+        : model.StartsWith("gemini-")
+            ? new AIModels(null, null, null, model, apiKey).CreateChatClient(model)
         : model.StartsWith("gpt-6")
             ? new OpenAI.Responses.ResponsesClient(apiKey).AsIChatClient(model)
             : new OpenAI.Chat.ChatClient(model, apiKey).AsIChatClient();

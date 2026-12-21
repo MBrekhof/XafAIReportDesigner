@@ -9,13 +9,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Standalone WinForms AI-powered report designer built on DevExpress XtraReports 26.2. All AI
-runs through the **own pipeline** (Database ribbon → Generate from Prompt / Modify via AI) —
-any LLM via LLMTornado fills a report-spec JSON, the deterministic `ReportSpecTranslator`
-(Module) builds the XtraReport; ~4s per generation. DevExpress's report generation (wizard/chat
-behaviors) was REMOVED 2026-07-19 and measured again on 26.2 (`DOCS/RPT-020-benchmark.md`): keep
-ours. Its "Fix Issues with AI" in the error list IS used, in both hosts (RPT-021). Entity metadata is discovered via reflection from a
-shared Module assembly containing Northwind-style business objects.
+AI-powered report designer on DevExpress XtraReports 26.2 in two hosts — a **WinForms desktop designer**
+and a **Blazor Server web designer** — sharing one engine. All AI runs through the **own pipeline**
+(Generate from Prompt / Modify via AI) — any LLM via LLMTornado (Anthropic, OpenAI, Mistral, Google)
+fills a report-spec JSON, the deterministic `ReportSpecTranslator` (Module) builds the XtraReport; ~4s
+per generation. DevExpress's report generation (wizard/chat behaviors) was REMOVED 2026-07-19 and
+measured again on 26.2 (`DOCS/RPT-020-benchmark.md`): keep ours. Its "Fix Issues with AI" in the error
+list IS used, in both hosts (RPT-021). Entity metadata is discovered via reflection from a shared Module
+assembly containing Northwind-style business objects.
 
 ## Build & Run Commands
 
@@ -43,7 +44,7 @@ There is no formal test suite.
   (ReportStorageWebExtension) shares the WinForms DB storage. Web gotchas (verified):
   `UseStaticWebAssets()` required outside Development; name-only connections resolve ONLY via
   `IConnectionProviderFactory`/`IConnectionProviderService` in DI (DefaultConnectionStringProvider
-  is not consulted by the web preview). Run: `dotnet run --project XafAIReportDesigner/XafAIReportDesigner.Web` → http://localhost:5210 with AI behavior attached via `BehaviorManager.Attach<ReportPromptToReportBehavior>()`.
+  is not consulted by the web preview). Run: `dotnet run --project XafAIReportDesigner/XafAIReportDesigner.Web` → http://localhost:5210.
 
 ### Key Components
 
@@ -85,7 +86,7 @@ There is no formal test suite.
   dropdown, up to 3 rolls keep-best; the spec JSON rides in XtraReport.Extensions),
   `AppConnectionStorageService` (wizard connection list + name-only serialization +
   load-time credential restore).
-- **`ReportDbContext`** (inner class in AIReportDesignerForm) — Lightweight DbContext mapping only `ReportDataV2` for report storage.
+- **`ReportDataV2Store`** (Module) — Shared raw Npgsql persistence to PostgreSQL `ReportDataV2` (create-only `Insert`, atomic `SaveIfUnchanged`, `ListSummaries`, `GCRecord IS NULL` guard, predefined-row protection).
 
 ### Hard-won constraints (verified, do not regress)
 
