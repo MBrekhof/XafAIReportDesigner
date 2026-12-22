@@ -52,8 +52,11 @@ builder.Services.AddScoped<UiState>(); // per-circuit: the model picked in the t
 
 // "Fix Issues with AI" in the designer's error list (RPT-021). The user approves every change.
 // It sends the error, field names and expressions, no rows.
-builder.Services.AddScoped<IChatClient>(_ => models.CreateFixIssuesClient());
-builder.Services.AddDevExpressAI(ai => ai.AddWebReportingAIIntegration(r => r.AddReportDesignTroubleshooter()));
+if (models.FixIssuesModel is { } fixIssuesModel)
+{
+    builder.Services.AddScoped<IChatClient>(_ => models.CreateChatClient(fixIssuesModel));
+    builder.Services.AddDevExpressAI(ai => ai.AddWebReportingAIIntegration(r => r.AddReportDesignTroubleshooter()));
+}
 
 var app = builder.Build();
 

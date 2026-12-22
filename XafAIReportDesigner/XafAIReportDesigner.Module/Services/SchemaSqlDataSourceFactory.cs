@@ -361,10 +361,6 @@ namespace XafAIReportDesigner.Module.Services
             return map;
         }
 
-        /// <summary>The column of <paramref name="owner"/> that holds the ID of its <paramref name="target"/> row.</summary>
-        public static string KeyColumn(SchemaInfo schema, string owner, string target) =>
-            ForeignKeys(schema).Last(f => f.OwnerTable == owner && f.TargetTable == target).FkColumn;
-
         /// <summary>The FK column of <paramref name="owner"/> for a specific lookup <paramref name="relationName"/>.</summary>
         public static string KeyColumnForRelation(SchemaInfo schema, string owner, string relationName) =>
             ForeignKeys(schema).First(f => f.OwnerTable == owner && f.LookupRelation == relationName).FkColumn;

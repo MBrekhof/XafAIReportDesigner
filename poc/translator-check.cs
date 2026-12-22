@@ -291,11 +291,14 @@ Assert(new AIModels(null, null, "k", "mistral-5-flash").Available is ["mistral-5
 try { new AIModels("k", "k", null, "mistral-5-flash"); Assert(false, "a Mistral default without its key is refused", []); }
 catch (InvalidOperationException ex) { Assert(ex.Message.Contains("Mistral:ApiKey"), "a missing Mistral key is named", [ex.Message]); }
 
-var googleOnly = new AIModels(null, null, null, "gemini-2.5-flash", "k");
-Assert(googleOnly.Available is ["gemini-2.5-flash", "gemini-2.5-pro"], "Google works as the only provider", googleOnly.Available);
-using (var googleFix = googleOnly.CreateFixIssuesClient())
-    Assert(googleFix != null, "Google-only default creates Fix Issues client without needing other provider keys", []);
-try { new AIModels("k", "k", "k", "gemini-2.5-flash", null); Assert(false, "a Google default without its key is refused", []); }
+var googleOnly = new AIModels(null, null, null, "gemini-helium", "k");
+Assert(googleOnly.Available is ["gemini-helium"], "Google works as the only provider", googleOnly.Available);
+Assert(googleOnly.FixIssuesModel == null
+    && new AIModels("k", null, null, "gemini-helium", "k").FixIssuesModel == "claude-opus-5-5"
+    && new AIModels(null, "k", null, "gemini-helium", "k").FixIssuesModel == "gpt-5.4-mini"
+    && new AIModels("k", "k", "k", "mistral-5-flash").FixIssuesModel == "mistral-5-flash",
+    "Fix Issues never runs on Gemini, stays on a Mistral default, and is off without a model that can do it", []);
+try { new AIModels("k", "k", "k", "gemini-helium", null); Assert(false, "a Google default without its key is refused", []); }
 catch (InvalidOperationException ex) { Assert(ex.Message.Contains("Google:ApiKey"), "a missing Google key is named", [ex.Message]); }
 
 // Schema hygiene: ReportsTo is marked [AIVisible(false)] so it must not appear in schema text.

@@ -63,8 +63,11 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
             mdiController.AddService(typeof(IConnectionProviderService), connectionService);
 
             // "Fix Issues with AI" in the error list (RPT-021); see the web host's Program.cs.
-            AIExtensionsContainerDesktop.Default.RegisterChatClient(_models.CreateFixIssuesClient());
-            _behaviors.Attach<ReportDesignTroubleshooterBehavior>(mdiController);
+            if (_models.FixIssuesModel is { } fixIssuesModel)
+            {
+                AIExtensionsContainerDesktop.Default.RegisterChatClient(_models.CreateChatClient(fixIssuesModel));
+                _behaviors.Attach<ReportDesignTroubleshooterBehavior>(mdiController);
+            }
         }
 
         AddDatabaseMenuItems();

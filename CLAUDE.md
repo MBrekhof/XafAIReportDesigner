@@ -102,6 +102,9 @@ There is no formal test suite.
   address does not promise processing in the EU, the reason to use Mistral. Two corrections in `AIModels`, both
   for "Fix Issues with AI": no answer schema next to a forced tool call (Mistral answers 400), and no text
   next to a tool call (DevExpress puts it in front of the JSON answer and cannot read that).
+- Google (RPT-032): gemini-helium, own pipeline only. Tool conversations with Gemini 3.8 and 4 fail at the second
+  call through LLMTornado 3.8.87: the adapter drops the "thought signature", and its stand-in for that is refused
+  too. gemini-2.5-flash and -pro are retired; check that a model still exists before offering it.
 - ANY edit of `SpecInstructions` can shift unrelated output: one reworded comment moved 12 of 15
   invoice totals to the orders. Run `poc/prompt-check.cs -- 8` and `poc/dx-benchmark.cs` (ours,
   both reports, 10+ runs) after every edit. Naming a language in the prompt makes the model use one.
@@ -111,6 +114,7 @@ There is no formal test suite.
   uses here (terra and luna accept them only with reasoning effort "none"). So it runs on
   claude-opus-5-5, or on gpt-5.4-mini without an Anthropic key, whatever the default model is. Only a
   Mistral default model runs it itself, so that nothing goes to a provider outside the EU.
+  Without a Claude, OpenAI or default Mistral model it is off (`AIModels.FixIssuesModel`).
   Our own pipeline uses no tools.
 - The web designer adds empty margin bands on every save; `LayoutFingerprint` skips them.
   It also saves the cells of a cross tab in another order; the fingerprint reads them by position.
@@ -147,6 +151,9 @@ Create `appsettings.Development.json` in the ReportDesigner project:
     "ApiKey": ""
   },
   "Mistral": {
+    "ApiKey": ""
+  },
+  "Google": {
     "ApiKey": ""
   },
   "Database": {

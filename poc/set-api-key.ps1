@@ -20,7 +20,9 @@ foreach ($file in $files) {
     if ($text -match $pattern) { $text = [regex]::Replace($text, $pattern, { param($m) $m.Groups[1].Value + $key + $m.Groups[2].Value }) }
     else { $text = ([regex]'\{').Replace($text, "{`r`n  `"$Provider`": {`r`n    `"ApiKey`": `"$key`"`r`n  },", 1) }
 
-    if (($text | ConvertFrom-Json).$Provider.ApiKey -ne $key) { Write-Host "The result would not be valid. Not changed: $file"; continue }
+    # The parser's error text holds the whole file, keys included: never let it reach the console.
+    try { $saved = ($text | ConvertFrom-Json -ErrorAction Stop).$Provider.ApiKey } catch { $saved = $null }
+    if ($saved -ne $key) { Write-Host "The result would not be valid. Not changed: $file"; continue }
     [IO.File]::WriteAllText($file, $text)
     Write-Host "Saved in $file"
 }

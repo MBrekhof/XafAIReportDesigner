@@ -72,7 +72,7 @@ namespace XafAIReportDesigner.Module.Services
             Validate(name);
             using var conn = Open();
             using var cmd = new NpgsqlCommand(
-                "UPDATE \"ReportDataV2\" SET \"Content\" = @content, \"DataTypeName\" = COALESCE(@dataType, \"DataTypeName\") " +
+                "UPDATE \"ReportDataV2\" SET \"Content\" = @content, \"DataTypeName\" = COALESCE(NULLIF(@dataType, ''), \"DataTypeName\") " +
                 "WHERE \"DisplayName\" = @name AND \"Content\" = @expected AND NOT \"IsPredefined\" AND \"GCRecord\" IS NULL", conn);
             cmd.Parameters.AddWithValue("name", name);
             cmd.Parameters.AddWithValue("content", layout);
@@ -81,7 +81,17 @@ namespace XafAIReportDesigner.Module.Services
             return cmd.ExecuteNonQuery() > 0;
         }
 
-        public bool Exists(string name) => Find(name).Exists;
+        /// <summary>
+        /// Is the name taken? Soft-deleted rows count: the unique index covers them too, so an Insert
+        /// under such a name fails, after the AI run has been paid for.
+        /// </summary>
+        public bool Exists(string name)
+        {
+            using var conn = Open();
+            using var cmd = new NpgsqlCommand("SELECT 1 FROM \"ReportDataV2\" WHERE \"DisplayName\" = @name", conn);
+            cmd.Parameters.AddWithValue("name", name);
+            return cmd.ExecuteScalar() is not null;
+        }
 
         /// <summary>Predefined rows belong to XAF code; their Content setter is a no-op, so writes must be refused up front.</summary>
         public (bool Exists, bool IsPredefined) Find(string name)
@@ -133,14 +143,14 @@ namespace XafAIReportDesigner.Module.Services
                 if (Update(conn, name, layout, dataTypeName) > 0) return;
                 if (Find(conn, name).IsPredefined)
                     throw new InvalidOperationException($"'{name}' is a predefined XAF report and cannot be overwritten.", ex);
-                throw;
+                throw new InvalidOperationException($"The name '{name}' is still held by a deleted report. Use another name.", ex);
             }
         }
 
         private static int Update(NpgsqlConnection conn, string name, byte[] layout, string? dataTypeName)
         {
             using var update = new NpgsqlCommand(
-                "UPDATE \"ReportDataV2\" SET \"Content\" = @content, \"DataTypeName\" = COALESCE(@dataType, \"DataTypeName\") " +
+                "UPDATE \"ReportDataV2\" SET \"Content\" = @content, \"DataTypeName\" = COALESCE(NULLIF(@dataType, ''), \"DataTypeName\") " +
                 "WHERE \"DisplayName\" = @name AND NOT \"IsPredefined\" AND \"GCRecord\" IS NULL", conn);
             update.Parameters.AddWithValue("name", name);
             update.Parameters.AddWithValue("content", layout);

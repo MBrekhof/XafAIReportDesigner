@@ -1,6 +1,12 @@
-# Session handoff, 2026-12-20
+# Session handoff, 2026-12-23
 
 ## State
+
+RPT-032 (Google) is on the branch `review-hardening-and-google`, **not on `master`**: Martin decides on the merge. Numbers: `DOCS/RPT-020-benchmark.md`. Review: `DOCS/reviews/2026-12-23-rpt-032/`.
+
+- **gemini-helium** is the only Google model in the dropdown. It scored as high as claude-opus-5-5.
+- **"Fix Issues with AI" does not work on Gemini.** It runs on Claude or OpenAI if there is a key, otherwise it is off.
+- The branch also holds older work without a card. What users notice: leaving the web page during a run cancels it and drops the result, and the AI buttons are disabled during a run. A CI workflow is there too; it does nothing until the secret `DEVEXPRESS_NUGET_FEED` is set.
 
 RPT-030 (is Mistral good enough?) is measured and on `master`. All three models reached the score of claude-opus-5-5; mistral-5-flash is the best choice. Numbers: `README.md` and `DOCS/RPT-020-benchmark.md`.
 
@@ -17,18 +23,22 @@ RPT-025, RPT-026, RPT-027 (charts), RPT-028 (cross tabs) and RPT-029 (several li
 
 ## Next
 
-No card is in progress. RPT-030 and RPT-031 are confirmed and closed.
+RPT-032 waits for Martin: why Google, is the score enough, and merge or not.
 
 Nothing was changed in WLNCentral; that goes through its own board.
 
 ## Not tested
 
+- The CI workflow has never built anything: the secret is not set.
+- In the WinForms app with only a Google key: that the "Fix Issues with AI" button is gone. Generate and Modify work there.
 - On Mistral: "Fix Issues with AI" in the WinForms app, and lower reasoning settings.
 - Claude tested several lists only in the web app. Martin tested too; which app is not recorded.
 - Claude tested cross tabs only in the web app. Martin tested too; which app is not recorded.
 
 ## Watch out
 
+- Mistral Vibe's included usage is used up until 2027-01-01. Until then only the Anthropic subagent can review.
+- Google retires models quickly: gemini-2.5-flash and -pro stopped on 2026-12-01. Check that a model exists before offering it.
 - "Fix Issues with AI" gives advice without a change to apply when an error has no simple repair, for example a misspelled relation. Claude and Mistral both do that; a misspelled field they repair.
 - Mistral: always `api.eu.mistral.ai`. The standard address does not promise processing in the EU.
 - `poc/set-anthropic-key.ps1` is now `poc/set-api-key.ps1`, with `Mistral` after it for the Mistral key.

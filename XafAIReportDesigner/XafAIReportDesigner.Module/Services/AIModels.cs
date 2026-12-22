@@ -25,7 +25,7 @@ namespace XafAIReportDesigner.Module.Services
                 "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5",
                 "gpt-6-luna", "gpt-6.2-sol", "gpt-5.4-mini",
                 "mistral-5-flash",
-                "gemini-2.5-flash", "gemini-2.5-pro",
+                "gemini-helium",
             ];
             Available = known.Prepend(Default).Distinct().Where(HasKey).ToArray();
         }
@@ -80,12 +80,15 @@ namespace XafAIReportDesigner.Module.Services
         }
 
         /// <summary>
-        /// For DevExpress's "Fix Issues with AI", which calls tools. gpt-6 models refuse those on the
-        /// Chat Completions API that LLMTornado uses, so without a Claude key it runs on gpt-5.4-mini.
-        /// With a Mistral or Google model as default it stays on that model (RPT-031).
+        /// The model for DevExpress's "Fix Issues with AI", which calls tools; null switches the feature off.
+        /// gpt-6 models refuse tools on the Chat Completions API that LLMTornado uses, so without a Claude key
+        /// it runs on gpt-5.4-mini. Gemini refuses the second call of every tool conversation that goes through
+        /// LLMTornado (RPT-032). With a Mistral model as default it stays on that model: Mistral is there to
+        /// keep data in the EU (RPT-031).
         /// </summary>
-        public IChatClient CreateFixIssuesClient() =>
-            CreateChatClient(IsMistral(Default) || IsGoogle(Default) ? Default : HasKey("claude-opus-5-5") ? "claude-opus-5-5" : "gpt-5.4-mini");
+        public string? FixIssuesModel => IsMistral(Default) ? Default
+            : HasKey("claude-opus-5-5") ? "claude-opus-5-5"
+            : HasKey("gpt-5.4-mini") ? "gpt-5.4-mini" : null;
 
         private static bool IsClaude(string model) => model.StartsWith("claude-", StringComparison.OrdinalIgnoreCase);
 

@@ -23,6 +23,8 @@ jobs:
             Write-Host "::notice::DEVEXPRESS_NUGET_FEED secret is not configured; skipping restore/build (DevExpress 26.2 packages require a licensed feed)."
             "available=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           } else {
+            # GitHub masks only the whole secret. NuGet errors can name other URLs with the same key in the path.
+            if ($env:DEVEXPRESS_NUGET_FEED -match '/([A-Za-z0-9]{20,})(/|$)') { Write-Host "::add-mask::$($Matches[1])" }
             "available=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           }
 
