@@ -23,7 +23,7 @@ RPT-025, RPT-026, RPT-027 (charts), RPT-028 (cross tabs) and RPT-029 (several li
 
 ## Next
 
-No card is in progress. RPT-032 is in Review until Martin confirms it; then it gets its entry in `DOCS/DONE.md`.
+No card is in progress. RPT-032 is confirmed and closed.
 
 Nothing was changed in WLNCentral; that goes through its own board.
 
