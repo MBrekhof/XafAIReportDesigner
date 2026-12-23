@@ -1,5 +1,13 @@
 # Done
 
+#### RPT-032: Measure Google Gemini and review branch review-hardening-and-google before it lands (ID: 3678)
+
+Completed 2026-12-23 (commit 51a7341, merged in b577602). gemini-helium reached the score of claude-opus-5-5:
+20 of 20 reports and 48 of 48 totals. Both apps offer it as an extra choice when `Google:ApiKey` is set.
+"Fix Issues with AI" does not work on Gemini: it runs on Claude or OpenAI, or is off without a key for those.
+The older work on the branch was reviewed and merged with it. Leaving the web page during a run now drops the
+result. Numbers: `DOCS/RPT-020-benchmark.md`. Martin confirmed it.
+
 #### RPT-031: Offer Mistral in both hosts (ID: 3651)
 
 Completed 2026-12-20 (commit adeafdd). Both apps offer mistral-5-flash when `Mistral:ApiKey` is set. With a
