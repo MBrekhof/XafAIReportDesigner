@@ -6,6 +6,7 @@ using DevExpress.DataAccess.ConnectionParameters;
 using DevExpress.DataAccess.Sql;
 using DevExpress.XtraReports.Parameters;
 using DevExpress.XtraReports.UI;
+using Npgsql;
 
 namespace XafAIReportDesigner.Module.Services
 {
@@ -17,6 +18,28 @@ namespace XafAIReportDesigner.Module.Services
     /// </summary>
     public static class SchemaSqlDataSourceFactory
     {
+        public const string AppConnectionName = "XafAIReportDesigner";
+
+        public static PostgreSqlConnectionParameters BuildConnectionParameters(string npgsqlConnectionString)
+        {
+            var b = new NpgsqlConnectionStringBuilder(npgsqlConnectionString);
+            return new PostgreSqlConnectionParameters(b.Host, b.Port, b.Database, b.Username, b.Password);
+        }
+
+        public static string BuildSchemaText(ReflectionSchemaDiscoveryService schemaService) =>
+            schemaService.GenerateDataSourceSchema() + "\n" + DescribeDataMembers(schemaService.Schema);
+
+        /// <summary>
+        /// XAF reads <c>ReportDataV2.DataTypeName</c> as a CLR type name (the business object the
+        /// report is "about"). Maps the root DataMember back to the entity's CLR type, or empty.
+        /// </summary>
+        public static string ExtractDataTypeName(XtraReport report, SchemaInfo schema)
+        {
+            var root = (report.DataMember ?? "").Split('.')[0];
+            var entity = schema.Entities.FirstOrDefault(e => e.TableName == root);
+            return entity?.ClrType.FullName ?? "";
+        }
+
         public static SqlDataSource Create(SchemaInfo schema, string connectionName, DataConnectionParametersBase connectionParameters)
         {
             var dataSource = new SqlDataSource(connectionParameters)
@@ -48,10 +71,10 @@ namespace XafAIReportDesigner.Module.Services
 
                 // One-to-many: each target row exposes its owner rows (relation "InvoicesOrders").
                 dataSource.Relations.Add(new MasterDetailInfo(fk.TargetTable, fk.OwnerTable, "ID", fk.FkColumn)
-                    { Name = fk.TargetTable + fk.OwnerTable });
+                    { Name = fk.CollectionRelation });
                 // Lookup: each owner row exposes its target row (relation "OrdersCustomers").
                 dataSource.Relations.Add(new MasterDetailInfo(fk.OwnerTable, fk.TargetTable, fk.FkColumn, "ID")
-                    { Name = fk.OwnerTable + fk.TargetTable });
+                    { Name = fk.LookupRelation });
             }
 
             return dataSource;
@@ -146,8 +169,9 @@ namespace XafAIReportDesigner.Module.Services
             sb.AppendLine("Relations available (RelationName: meaning):");
             foreach (var fk in ForeignKeys(schema).Where(f => f.OwnerTable != f.TargetTable))
             {
-                sb.AppendLine($"- {fk.TargetTable}{fk.OwnerTable}: from a {fk.TargetTable} row to its {fk.OwnerTable} rows (one-to-many)");
-                sb.AppendLine($"- {fk.OwnerTable}{fk.TargetTable}: from an {fk.OwnerTable} row to its single {fk.TargetTable} row (lookup)");
+                var via = fk.LookupRelation != fk.OwnerTable + fk.TargetTable ? $" via {fk.FkColumn}" : "";
+                sb.AppendLine($"- {fk.CollectionRelation}: from a {fk.TargetTable} row to its {fk.OwnerTable} rows{via} (one-to-many)");
+                sb.AppendLine($"- {fk.LookupRelation}: from an {fk.OwnerTable} row to its single {fk.TargetTable} row{via} (lookup)");
             }
             return sb.ToString();
         }
@@ -313,8 +337,8 @@ namespace XafAIReportDesigner.Module.Services
             var map = new Dictionary<(string, string), string>();
             foreach (var fk in ForeignKeys(schema).Where(f => f.OwnerTable != f.TargetTable))
             {
-                map[(fk.TargetTable, fk.TargetTable + fk.OwnerTable)] = fk.OwnerTable;
-                map[(fk.OwnerTable, fk.OwnerTable + fk.TargetTable)] = fk.TargetTable;
+                map[(fk.TargetTable, fk.CollectionRelation)] = fk.OwnerTable;
+                map[(fk.OwnerTable, fk.LookupRelation)] = fk.TargetTable;
             }
             return map;
         }
@@ -322,7 +346,7 @@ namespace XafAIReportDesigner.Module.Services
         /// <summary>The relations of <see cref="BuildRelationMap"/> that lead to many rows, not to a single one.</summary>
         public static HashSet<(string Master, string RelationName)> BuildCollectionRelations(SchemaInfo schema) =>
             ForeignKeys(schema).Where(f => f.OwnerTable != f.TargetTable)
-                .Select(f => (f.TargetTable, f.TargetTable + f.OwnerTable)).ToHashSet();
+                .Select(f => (f.TargetTable, f.CollectionRelation)).ToHashSet();
 
         public static Dictionary<string, HashSet<string>> BuildColumnMap(SchemaInfo schema)
         {
@@ -337,22 +361,35 @@ namespace XafAIReportDesigner.Module.Services
             return map;
         }
 
-        /// <summary>The column of <paramref name="owner"/> that holds the ID of its <paramref name="target"/> row.</summary>
-        public static string KeyColumn(SchemaInfo schema, string owner, string target) =>
-            ForeignKeys(schema).Last(f => f.OwnerTable == owner && f.TargetTable == target).FkColumn;
+        /// <summary>The FK column of <paramref name="owner"/> for a specific lookup <paramref name="relationName"/>.</summary>
+        public static string KeyColumnForRelation(SchemaInfo schema, string owner, string relationName) =>
+            ForeignKeys(schema).First(f => f.OwnerTable == owner && f.LookupRelation == relationName).FkColumn;
 
-        private static IEnumerable<(string OwnerTable, string FkColumn, string TargetTable)> ForeignKeys(SchemaInfo schema)
+        private static IEnumerable<(string OwnerTable, string FkColumn, string TargetTable, string LookupRelation, string CollectionRelation)> ForeignKeys(SchemaInfo schema)
         {
+            var raw = new List<(string OwnerTable, string PropertyName, string FkColumn, string TargetTable)>();
             foreach (var entity in schema.Entities)
             {
                 foreach (var rel in entity.Relationships.Where(r => !r.IsCollection))
                 {
-                    if (entity.ClrType.GetProperty(rel.PropertyName + "Id") != null)
+                    if (entity.ClrType == null || entity.ClrType.GetProperty(rel.PropertyName + "Id") != null)
                     {
                         var target = schema.FindEntity(rel.TargetEntity)?.TableName ?? rel.TargetEntity;
-                        yield return (entity.TableName, rel.PropertyName + "Id", target);
+                        raw.Add((entity.TableName, rel.PropertyName, rel.PropertyName + "Id", target));
                     }
                 }
+            }
+
+            // Disambiguate only when an entity has multiple FKs to the same target table,
+            // preserving existing relation names for all single-FK pairs.
+            var pairCounts = raw.GroupBy(f => (f.OwnerTable, f.TargetTable))
+                .ToDictionary(g => g.Key, g => g.Count());
+            foreach (var fk in raw)
+            {
+                var multi = pairCounts[(fk.OwnerTable, fk.TargetTable)] > 1;
+                var lookup = multi ? fk.OwnerTable + fk.PropertyName : fk.OwnerTable + fk.TargetTable;
+                var collection = multi ? fk.TargetTable + fk.OwnerTable + fk.PropertyName : fk.TargetTable + fk.OwnerTable;
+                yield return (fk.OwnerTable, fk.FkColumn, fk.TargetTable, lookup, collection);
             }
         }
     }

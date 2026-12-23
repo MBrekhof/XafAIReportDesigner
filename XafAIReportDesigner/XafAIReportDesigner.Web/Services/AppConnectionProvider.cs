@@ -1,8 +1,7 @@
-using DevExpress.DataAccess.ConnectionParameters;
 using DevExpress.DataAccess.Sql;
 using DevExpress.DataAccess.Web;
 using DevExpress.DataAccess.Wizard.Services;
-using Npgsql;
+using XafAIReportDesigner.Module.Services;
 
 namespace XafAIReportDesigner.Web.Services;
 
@@ -13,15 +12,14 @@ namespace XafAIReportDesigner.Web.Services;
 /// </summary>
 public sealed class AppConnectionProvider(string connectionString) : IConnectionProviderService
 {
-    public const string AppConnectionName = "XafAIReportDesigner";
+    public const string AppConnectionName = SchemaSqlDataSourceFactory.AppConnectionName;
 
     public SqlDataConnection LoadConnection(string connectionName)
     {
         if (connectionName != AppConnectionName)
             throw new KeyNotFoundException($"Connection '{connectionName}' not found.");
-        var b = new NpgsqlConnectionStringBuilder(connectionString);
         return new SqlDataConnection(connectionName,
-            new PostgreSqlConnectionParameters(b.Host, b.Port, b.Database, b.Username, b.Password));
+            SchemaSqlDataSourceFactory.BuildConnectionParameters(connectionString));
     }
 }
 

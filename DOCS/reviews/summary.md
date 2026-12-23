@@ -16,3 +16,4 @@
 | RPT-029 | 1 implementation | 0/2/0 | 1 / 1 | 7.4 min, 521,971 | not run | The README said a list without rows never prints its title; through two levels it can |
 | RPT-030 | 1 implementation | 0/1/1 | 1 / 0 (1 accepted) | 2.6 min, 216,787 | not run | The documents did not say how a report with an extra subtotal is counted |
 | RPT-031 | 1 implementation | 0/0/1 | 0 / 1 | 5.7 min, 860,053 | not run | None: the one remark would have weakened the correction it was about |
+| RPT-032 | 1 implementation (Anthropic subagent) | 0/5/1 | 5 / 0 (1 accepted) | 2.5 min, 168,863 | not run | The key script could print the settings file with all keys when it could not read it |

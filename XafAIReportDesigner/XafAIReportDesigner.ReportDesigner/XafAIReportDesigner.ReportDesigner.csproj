@@ -11,7 +11,7 @@
   <ItemGroup>
     <PackageReference Include="DevExpress.Win.Design" Version="26.2.3" />
     <PackageReference Include="DevExpress.AIIntegration.WinForms.Reporting" Version="26.2.3" />
-    <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="10.*" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>

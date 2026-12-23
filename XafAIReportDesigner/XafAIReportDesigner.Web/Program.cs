@@ -30,14 +30,19 @@ var xpoConnectionString = builder.Configuration["Database:XpoConnectionString"]
 
 // Resolves the name-only connection in saved layouts at preview time.
 DefaultConnectionStringProvider.AssignConnectionStrings(
-    new Dictionary<string, string> { ["XafAIReportDesigner"] = xpoConnectionString });
+    new Dictionary<string, string> { [SchemaSqlDataSourceFactory.AppConnectionName] = xpoConnectionString });
 builder.Services.AddScoped<DevExpress.DataAccess.Wizard.Services.IConnectionProviderService>(
     _ => new AppConnectionProvider(connectionString));
 builder.Services.AddScoped<DevExpress.DataAccess.Web.IConnectionProviderFactory, AppConnectionProviderFactory>();
 
 builder.Services.AddSingleton(new ReflectionSchemaDiscoveryService(
     typeof(XafAIReportDesigner.Module.Attributes.AIVisibleAttribute).Assembly));
-var models = new AIModels(builder.Configuration["Anthropic:ApiKey"], builder.Configuration["OpenAI:ApiKey"], builder.Configuration["Mistral:ApiKey"], builder.Configuration["AI:GenerateModel"]);
+var models = new AIModels(
+    builder.Configuration["Anthropic:ApiKey"],
+    builder.Configuration["OpenAI:ApiKey"],
+    builder.Configuration["Mistral:ApiKey"],
+    builder.Configuration["AI:GenerateModel"],
+    builder.Configuration["Google:ApiKey"]);
 builder.Services.AddSingleton(models);
 builder.Services.AddSingleton(sp => new AIReportService(
     sp.GetRequiredService<ReflectionSchemaDiscoveryService>(),
@@ -47,8 +52,11 @@ builder.Services.AddScoped<UiState>(); // per-circuit: the model picked in the t
 
 // "Fix Issues with AI" in the designer's error list (RPT-021). The user approves every change.
 // It sends the error, field names and expressions, no rows.
-builder.Services.AddScoped<IChatClient>(_ => models.CreateFixIssuesClient());
-builder.Services.AddDevExpressAI(ai => ai.AddWebReportingAIIntegration(r => r.AddReportDesignTroubleshooter()));
+if (models.FixIssuesModel is { } fixIssuesModel)
+{
+    builder.Services.AddScoped<IChatClient>(_ => models.CreateChatClient(fixIssuesModel));
+    builder.Services.AddDevExpressAI(ai => ai.AddWebReportingAIIntegration(r => r.AddReportDesignTroubleshooter()));
+}
 
 var app = builder.Build();
 

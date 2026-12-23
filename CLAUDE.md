@@ -9,13 +9,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Standalone WinForms AI-powered report designer built on DevExpress XtraReports 26.2. All AI
-runs through the **own pipeline** (Database ribbon → Generate from Prompt / Modify via AI) —
-any LLM via LLMTornado fills a report-spec JSON, the deterministic `ReportSpecTranslator`
-(Module) builds the XtraReport; ~4s per generation. DevExpress's report generation (wizard/chat
-behaviors) was REMOVED 2026-07-19 and measured again on 26.2 (`DOCS/RPT-020-benchmark.md`): keep
-ours. Its "Fix Issues with AI" in the error list IS used, in both hosts (RPT-021). Entity metadata is discovered via reflection from a
-shared Module assembly containing Northwind-style business objects.
+AI-powered report designer on DevExpress XtraReports 26.2 in two hosts — a **WinForms desktop designer**
+and a **Blazor Server web designer** — sharing one engine. All AI runs through the **own pipeline**
+(Generate from Prompt / Modify via AI) — any LLM via LLMTornado (Anthropic, OpenAI, Mistral, Google)
+fills a report-spec JSON, the deterministic `ReportSpecTranslator` (Module) builds the XtraReport; ~4s
+per generation. DevExpress's report generation (wizard/chat behaviors) was REMOVED 2026-07-19 and
+measured again on 26.2 (`DOCS/RPT-020-benchmark.md`): keep ours. Its "Fix Issues with AI" in the error
+list IS used, in both hosts (RPT-021). Entity metadata is discovered via reflection from a shared Module
+assembly containing Northwind-style business objects.
 
 ## Build & Run Commands
 
@@ -43,7 +44,7 @@ There is no formal test suite.
   (ReportStorageWebExtension) shares the WinForms DB storage. Web gotchas (verified):
   `UseStaticWebAssets()` required outside Development; name-only connections resolve ONLY via
   `IConnectionProviderFactory`/`IConnectionProviderService` in DI (DefaultConnectionStringProvider
-  is not consulted by the web preview). Run: `dotnet run --project XafAIReportDesigner/XafAIReportDesigner.Web` → http://localhost:5210 with AI behavior attached via `BehaviorManager.Attach<ReportPromptToReportBehavior>()`.
+  is not consulted by the web preview). Run: `dotnet run --project XafAIReportDesigner/XafAIReportDesigner.Web` → http://localhost:5210.
 
 ### Key Components
 
@@ -85,7 +86,7 @@ There is no formal test suite.
   dropdown, up to 3 rolls keep-best; the spec JSON rides in XtraReport.Extensions),
   `AppConnectionStorageService` (wizard connection list + name-only serialization +
   load-time credential restore).
-- **`ReportDbContext`** (inner class in AIReportDesignerForm) — Lightweight DbContext mapping only `ReportDataV2` for report storage.
+- **`ReportDataV2Store`** (Module) — Shared raw Npgsql persistence to PostgreSQL `ReportDataV2` (create-only `Insert`, atomic `SaveIfUnchanged`, `ListSummaries`, `GCRecord IS NULL` guard, predefined-row protection).
 
 ### Hard-won constraints (verified, do not regress)
 
@@ -101,6 +102,9 @@ There is no formal test suite.
   address does not promise processing in the EU, the reason to use Mistral. Two corrections in `AIModels`, both
   for "Fix Issues with AI": no answer schema next to a forced tool call (Mistral answers 400), and no text
   next to a tool call (DevExpress puts it in front of the JSON answer and cannot read that).
+- Google (RPT-032): gemini-helium, own pipeline only. Tool conversations with Gemini 3.8 and 4 fail at the second
+  call through LLMTornado 3.8.87: the adapter drops the "thought signature", and its stand-in for that is refused
+  too. gemini-2.5-flash and -pro are retired; check that a model still exists before offering it.
 - ANY edit of `SpecInstructions` can shift unrelated output: one reworded comment moved 12 of 15
   invoice totals to the orders. Run `poc/prompt-check.cs -- 8` and `poc/dx-benchmark.cs` (ours,
   both reports, 10+ runs) after every edit. Naming a language in the prompt makes the model use one.
@@ -110,6 +114,7 @@ There is no formal test suite.
   uses here (terra and luna accept them only with reasoning effort "none"). So it runs on
   claude-opus-5-5, or on gpt-5.4-mini without an Anthropic key, whatever the default model is. Only a
   Mistral default model runs it itself, so that nothing goes to a provider outside the EU.
+  Without a Claude, OpenAI or default Mistral model it is off (`AIModels.FixIssuesModel`).
   Our own pipeline uses no tools.
 - The web designer adds empty margin bands on every save; `LayoutFingerprint` skips them.
   It also saves the cells of a cross tab in another order; the fingerprint reads them by position.
@@ -146,6 +151,9 @@ Create `appsettings.Development.json` in the ReportDesigner project:
     "ApiKey": ""
   },
   "Mistral": {
+    "ApiKey": ""
+  },
+  "Google": {
     "ApiKey": ""
   },
   "Database": {

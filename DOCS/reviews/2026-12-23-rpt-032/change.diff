@@ -1,0 +1,1798 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+new file mode 100644
+index 0000000..0c02482
+--- /dev/null
++++ b/.github/workflows/ci.yml
+@@ -0,0 +1,46 @@
++name: CI
++
++on:
++  push:
++    branches: [ master ]
++  pull_request:
++    branches: [ master ]
++
++jobs:
++  build-and-check:
++    runs-on: windows-latest
++    env:
++      DEVEXPRESS_NUGET_FEED: ${{ secrets.DEVEXPRESS_NUGET_FEED }}
++
++    steps:
++      - uses: actions/checkout@v4
++
++      - name: Check DevExpress NuGet feed secret
++        id: feed
++        shell: pwsh
++        run: |
++          if ([string]::IsNullOrWhiteSpace($env:DEVEXPRESS_NUGET_FEED)) {
++            Write-Host "::notice::DEVEXPRESS_NUGET_FEED secret is not configured; skipping restore/build (DevExpress 26.2 packages require a licensed feed)."
++            "available=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
++          } else {
++            "available=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
++          }
++
++      - name: Setup .NET 10
++        if: steps.feed.outputs.available == 'true'
++        uses: actions/setup-dotnet@v4
++        with:
++          dotnet-version: '10.0.x'
++
++      - name: Configure DevExpress NuGet source
++        if: steps.feed.outputs.available == 'true'
++        shell: pwsh
++        run: dotnet nuget add source $env:DEVEXPRESS_NUGET_FEED --name DevExpress
++
++      - name: Restore and Build
++        if: steps.feed.outputs.available == 'true'
++        run: dotnet build XafAIReportDesigner.slnx --configuration Release
++
++      - name: Run offline translator self-check
++        if: steps.feed.outputs.available == 'true'
++        run: dotnet run poc/translator-check.cs
+diff --git a/CLAUDE.md b/CLAUDE.md
+index 1c8bed9..ebd8e83 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -9,13 +9,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
+ 
+ ## Project Overview
+ 
+-Standalone WinForms AI-powered report designer built on DevExpress XtraReports 26.2. All AI
+-runs through the **own pipeline** (Database ribbon → Generate from Prompt / Modify via AI) —
+-any LLM via LLMTornado fills a report-spec JSON, the deterministic `ReportSpecTranslator`
+-(Module) builds the XtraReport; ~4s per generation. DevExpress's report generation (wizard/chat
+-behaviors) was REMOVED 2026-07-19 and measured again on 26.2 (`DOCS/RPT-020-benchmark.md`): keep
+-ours. Its "Fix Issues with AI" in the error list IS used, in both hosts (RPT-021). Entity metadata is discovered via reflection from a
+-shared Module assembly containing Northwind-style business objects.
++AI-powered report designer on DevExpress XtraReports 26.2 in two hosts — a **WinForms desktop designer**
++and a **Blazor Server web designer** — sharing one engine. All AI runs through the **own pipeline**
++(Generate from Prompt / Modify via AI) — any LLM via LLMTornado (Anthropic, OpenAI, Mistral, Google)
++fills a report-spec JSON, the deterministic `ReportSpecTranslator` (Module) builds the XtraReport; ~4s
++per generation. DevExpress's report generation (wizard/chat behaviors) was REMOVED 2026-07-19 and
++measured again on 26.2 (`DOCS/RPT-020-benchmark.md`): keep ours. Its "Fix Issues with AI" in the error
++list IS used, in both hosts (RPT-021). Entity metadata is discovered via reflection from a shared Module
++assembly containing Northwind-style business objects.
+ 
+ ## Build & Run Commands
+ 
+@@ -43,7 +44,7 @@ There is no formal test suite.
+   (ReportStorageWebExtension) shares the WinForms DB storage. Web gotchas (verified):
+   `UseStaticWebAssets()` required outside Development; name-only connections resolve ONLY via
+   `IConnectionProviderFactory`/`IConnectionProviderService` in DI (DefaultConnectionStringProvider
+-  is not consulted by the web preview). Run: `dotnet run --project XafAIReportDesigner/XafAIReportDesigner.Web` → http://localhost:5210 with AI behavior attached via `BehaviorManager.Attach<ReportPromptToReportBehavior>()`.
++  is not consulted by the web preview). Run: `dotnet run --project XafAIReportDesigner/XafAIReportDesigner.Web` → http://localhost:5210.
+ 
+ ### Key Components
+ 
+@@ -85,7 +86,7 @@ There is no formal test suite.
+   dropdown, up to 3 rolls keep-best; the spec JSON rides in XtraReport.Extensions),
+   `AppConnectionStorageService` (wizard connection list + name-only serialization +
+   load-time credential restore).
+-- **`ReportDbContext`** (inner class in AIReportDesignerForm) — Lightweight DbContext mapping only `ReportDataV2` for report storage.
++- **`ReportDataV2Store`** (Module) — Shared raw Npgsql persistence to PostgreSQL `ReportDataV2` (create-only `Insert`, atomic `SaveIfUnchanged`, `ListSummaries`, `GCRecord IS NULL` guard, predefined-row protection).
+ 
+ ### Hard-won constraints (verified, do not regress)
+ 
+@@ -101,6 +102,9 @@ There is no formal test suite.
+   address does not promise processing in the EU, the reason to use Mistral. Two corrections in `AIModels`, both
+   for "Fix Issues with AI": no answer schema next to a forced tool call (Mistral answers 400), and no text
+   next to a tool call (DevExpress puts it in front of the JSON answer and cannot read that).
++- Google (RPT-032): gemini-helium, own pipeline only. Tool conversations with Gemini 3.8 and 4 fail at the second
++  call through LLMTornado 3.8.87: the adapter drops the "thought signature", and its stand-in for that is refused
++  too. gemini-2.5-flash and -pro are retired; check that a model still exists before offering it.
+ - ANY edit of `SpecInstructions` can shift unrelated output: one reworded comment moved 12 of 15
+   invoice totals to the orders. Run `poc/prompt-check.cs -- 8` and `poc/dx-benchmark.cs` (ours,
+   both reports, 10+ runs) after every edit. Naming a language in the prompt makes the model use one.
+@@ -110,6 +114,7 @@ There is no formal test suite.
+   uses here (terra and luna accept them only with reasoning effort "none"). So it runs on
+   claude-opus-5-5, or on gpt-5.4-mini without an Anthropic key, whatever the default model is. Only a
+   Mistral default model runs it itself, so that nothing goes to a provider outside the EU.
++  Without a Claude, OpenAI or default Mistral model it is off (`AIModels.FixIssuesModel`).
+   Our own pipeline uses no tools.
+ - The web designer adds empty margin bands on every save; `LayoutFingerprint` skips them.
+   It also saves the cells of a cross tab in another order; the fingerprint reads them by position.
+@@ -148,6 +153,9 @@ Create `appsettings.Development.json` in the ReportDesigner project:
+   "Mistral": {
+     "ApiKey": ""
+   },
++  "Google": {
++    "ApiKey": ""
++  },
+   "Database": {
+     "ConnectionString": "Host=localhost;Port=5432;Database=xafaireportdesigner;Username=xaf;Password=xaf123",
+     "XpoConnectionString": "XpoProvider=Postgres;Server=localhost;Port=5432;User ID=xaf;Password=xaf123;Database=xafaireportdesigner;Encoding=UNICODE"
+diff --git a/DOCS/RPT-020-benchmark.md b/DOCS/RPT-020-benchmark.md
+index 1752239..9f38937 100644
+--- a/DOCS/RPT-020-benchmark.md
++++ b/DOCS/RPT-020-benchmark.md
+@@ -98,6 +98,30 @@ When asked for quantity and revenue side by side, all three often made two cross
+ 
+ **Not tested:** lower reasoning settings. Answers were not cut off without an output limit, as Claude's were: a test answer of 3,773 tokens came back whole.
+ 
++## Google (RPT-032)
++
++**gemini-helium is good enough for our own pipeline; "Fix Issues with AI" does not work on Gemini.** Measured on 2026-12-22 in the same way as Mistral, through `AIModels`. Prices are those of Google's pricing page that day.
++
++| Model | Report | Seconds | Tokens | Cost per report | Correct |
++|---|---|---|---|---|---|
++| gemini-helium | invoice | 8-15 | 6,000-6,600 | $0.026 | 10 of 10 |
++| gemini-helium | customers | 5-7 | 5,000-5,400 | $0.017 | 10 of 10 |
++| gemini-3.5-flash-lite | invoice | 2-5 | 4,500-14,500 | $0.003-0.010 | 10 of 10, but see below |
++| gemini-3.5-flash-lite | customers | 1-2 | 4,300 | $0.003 | 10 of 10 |
++| gemini-3.8-flash | invoice | 21-54 | 7,400-12,900 | $0.02 | 10 of 10 |
++| gemini-3.8-flash | customers | 8-11 | 4,800-5,400 | $0.008 | 10 of 10 |
++| gemini-4-neon | invoice | 26-47 | 7,900-10,800 | $0.09 | 10 of 10 |
++| gemini-4-neon | customers | 11-15 | 5,200-5,400 | $0.04 | 10 of 10 |
++
++- **gemini-helium:** 48 of 48 totals at the right level, every other prompt of `poc/prompt-check.cs` as expected in 8 of 8 runs, and *Modify* right in 40 of 40.
++- **gemini-3.5-flash-lite is out.** 21 of its 40 runs with a cross tab gave no report at all, because of invented relation names. In 5 of the 10 invoice runs the expressions for the customer's name, city and country were invalid, with a warning. The benchmark does not check those fields, so it counts these reports as correct.
++- **gemini-3.8-flash and gemini-4-neon** were slower and no better, so `poc/prompt-check.cs` was not run on them. The price of gemini-3.8-flash doubles on 2027-01-01.
++- **gemini-2.5-flash and gemini-2.5-pro** were retired on 2026-12-01. A key that had not used them before gets a 404.
++- **"Fix Issues with AI":** no answer in any run. Gemini wants the "thought signature" of a tool call back, and LLMTornado's adapter drops it. With the stand-in that LLMTornado has for this, Google refuses the call as invalid. A test with one simple tool failed the same way on gemini-helium and gemini-3.8-flash, with and without an answer schema.
++- **EU:** Google's pages for this API show no EU address and no promise about where data is processed.
++
++claude-opus-5-5 was measured again that day, because the schema text changed (`Employee.ReportsTo` is hidden from the AI): 20 of 20, 48 of 48, and the other prompts as before.
++
+ ## The risk in our pipeline: totals at the wrong level
+ 
+ The benchmark also showed how much the model depends on the exact text of our system prompt. A new wording of one unrelated line made gpt-5.4-mini print the invoice totals per order in 12 of 15 runs, with no warning. Other prompts already failed before that: on six prompts that resemble no example in the system prompt (`poc/prompt-check.cs`), a total for the main record was right in 1 of 24 runs.
+diff --git a/README.md b/README.md
+index 3183a38..0fd3883 100644
+--- a/README.md
++++ b/README.md
+@@ -3,7 +3,7 @@
+ AI-powered report designer on DevExpress XtraReports 26.2, in two hosts — a **WinForms
+ desktop designer** and a **Blazor web designer** — sharing one engine. Reports are generated
+ and modified from natural-language prompts against a Northwind-style PostgreSQL data model
+-through an **own AI pipeline** (Claude by default, OpenAI and Mistral models too, via LLMTornado; 4 to 8 seconds
++through an **own AI pipeline** (Claude by default, OpenAI, Mistral and Google models too, via LLMTornado; 4 to 8 seconds
+ per report with the default model) that handles master-detail correctly. DevExpress's own report
+ generation was measured again on 26.2: slower, far more tokens, and a correct invoice report
+ only with Claude Opus 5.5 and a workaround (`DOCS/RPT-020-benchmark.md`). One DevExpress AI feature is in use:
+@@ -22,7 +22,7 @@ only with Claude Opus 5.5 and a workaround (`DOCS/RPT-020-benchmark.md`). One De
+ - **Own AI pipeline** (Database → AI → *Generate from Prompt*, with a model dropdown) — the LLM
+   fills a small report-spec JSON; the deterministic `ReportSpecTranslator` builds the XtraReport.
+   With the default model, claude-opus-5-5, a report takes about 4 to 8 seconds; DevExpress's pipeline
+-  needs minutes. `SpecPipeline` takes any `IChatClient`; the apps offer Anthropic, OpenAI and Mistral
++  needs minutes. `SpecPipeline` takes any `IChatClient`; the apps offer Anthropic, OpenAI, Mistral and Google
+   models (`AIModels`), see *Which model*. Includes:
+   - `ReflectionSchemaDiscoveryService` — discovers `[AIVisible]`/`[AIDescription]` entities and
+     emits the schema text (tables, columns, enums, FK graph) for the spec prompt;
+@@ -63,7 +63,8 @@ only with Claude Opus 5.5 and a workaround (`DOCS/RPT-020-benchmark.md`). One De
+   misspelled field, and you approve each change. It sends error texts, field names and
+   expressions, no rows. When the default model (`AI:GenerateModel`) is a Mistral model, it runs on that
+   model. Otherwise, without an Anthropic key, it runs on gpt-5.4-mini: it calls tools, which
+-  gpt-6 models refuse on the Chat Completions API at their default settings. An applied fix counts as a hand edit for Modify via AI.
++  gpt-6 models refuse on the Chat Completions API at their default settings. Without either key it is
++  switched off: it does not work on Gemini. An applied fix counts as a hand edit for Modify via AI.
+ - Full DevExpress Report Designer ribbon UI (WinForms).
+ - **Web designer** — the same pipeline + the browser Report Designer (`DxReportDesigner`).
+   The home page (DevExpress Blazor) lists every report with search, an `AI` badge for
+@@ -84,6 +85,7 @@ with totals, 8 runs each (does the total that was asked for stand at the right l
+ | --- | --- | --- | --- | --- |
+ | claude-opus-5-5 (default) | 20 of 20 | 48 of 48 | 4-8 | $0.03-0.04 |
+ | gpt-6-luna | 20 of 20 | 48 of 48 | 3-7 | under $0.01 |
++| gemini-helium | 20 of 20 | 48 of 48 | 5-15 | $0.02-0.03 |
+ | mistral-5-flash | 20 of 20 | 48 of 48 | 4-18 | about $0.002 |
+ | mistral-5-nano | 20 of 20 | 48 of 48 | 3-18 | about $0.001 |
+ | mistral-large-4 | 20 of 20 | 48 of 48 | 8-50 | under $0.01 |
+@@ -103,13 +105,19 @@ repaired a misspelled field in 10 of 10 runs. For a misspelled relation it only
+ it takes longer: usually 9 to 36 seconds and once 89, against 12 to 15 on Claude. On Mistral it was tested in
+ the web app only.
+ 
++**Google:** with a Google key, both apps offer gemini-helium. *Modify* made the change and left the rest alone
++in 40 of 40 runs. gemini-3.5-flash-lite is faster and cheaper, but more than half of its cross tabs failed.
++gemini-3.8-flash and gemini-4-neon were right too, but slower. gemini-2.5-flash and gemini-2.5-pro were retired on
++2026-12-01. *Fix Issues with AI* does not work on Gemini through LLMTornado, so with only a Google key it is off.
++Google's pages promise no processing in the EU for this API.
++
+ ## Prerequisites
+ 
+ - .NET 10.0 SDK
+ - PostgreSQL (a `postgres:17` container works; seed with `seed-postgres.sql`)
+ - Anthropic API key (default model `claude-opus-5-5`, about $0.04 per report). OpenAI works too:
+   set its key and, when it is the only one, `AI:GenerateModel` to for example `gpt-6-luna`. So does
+-  Mistral, with `mistral-5-flash`. The Model dropdown shows the models of every provider that has a key.
++  Mistral, with `mistral-5-flash`, and Google, with `gemini-helium`. The Model dropdown shows the models of every provider that has a key.
+ - DevExpress 26.2 license
+ 
+ ## Quick Start
+@@ -138,6 +146,9 @@ the web app only.
+      "Mistral": {
+        "ApiKey": ""
+      },
++     "Google": {
++       "ApiKey": ""
++     },
+      "Database": {
+        "ConnectionString": "Host=localhost;Port=5432;Database=xafaireportdesigner;Username=xaf;Password=xaf123",
+        "XpoConnectionString": "XpoProvider=Postgres;Server=localhost;Port=5432;User ID=xaf;Password=xaf123;Database=xafaireportdesigner;Encoding=UNICODE"
+@@ -147,7 +158,7 @@ the web app only.
+    The web host reads the same file shape from
+    `XafAIReportDesigner/XafAIReportDesigner.Web/appsettings.Development.json`.
+    `poc/set-api-key.ps1` asks for the Anthropic key and writes it to both files; `poc/set-api-key.ps1 Mistral`
+-   does the same for a Mistral key.
++   does the same for a Mistral key, and so do `OpenAI` and `Google`.
+ 3. Build and run:
+    ```bash
+    dotnet build XafAIReportDesigner.slnx
+@@ -188,7 +199,7 @@ the web app only.
+   pick"). Both work on the report's main table only, and an enum shows its number in the pick
+   list. The database applies them to that table; related tables are still loaded whole.
+ - Check the totals of a new report: a model can put a total at the wrong level (per order
+-  instead of per invoice; gpt-5.4-mini in 1 of 48 test runs, claude-opus-5-5 and the Mistral models in 0 of 48), and not
++  instead of per invoice; gpt-5.4-mini in 1 of 48 test runs, claude-opus-5-5, gemini-helium and the Mistral models in 0 of 48), and not
+   every such case gives a warning.
+ - Reports saved before RPT-021 hold no result schema, so the designer's error list shows errors
+   on correct fields. Generate or modify the report again before using *Fix Issues with AI*.
+@@ -198,7 +209,7 @@ the web app only.
+   System.Drawing fonts; Linux containers need the DevExpress Skia swap). Modify via AI is
+   offered on the home page only, not inside the designer (unsaved designer edits would be
+   invisible to it); a running LLM call cannot be cancelled (the LlmTornado adapter ignores the
+-  token).
++  token), but leaving the page drops its result instead of saving it.
+ - A plain list ("one row per customer") is one table; more than about 8 columns gets cramped.
+ 
+ ## Tech Stack
+@@ -207,7 +218,7 @@ the web app only.
+ - DevExpress XtraReports 26.2.3 (+ `DevExpress.Blazor` and `DevExpress.Blazor.Reporting.JSBasedControls` on the web)
+ - EF Core 10.0.16 (entity model) + PostgreSQL (Npgsql 10; report storage is raw Npgsql)
+ - LLMTornado + Microsoft.Extensions.AI — the pipeline talks to the model through `IChatClient`;
+-  `AIModels` sets up Anthropic, OpenAI and Mistral
++  `AIModels` sets up Anthropic, OpenAI, Mistral and Google
+ 
+ ## License
+ 
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Module/BusinessObjects/Employee.cs b/XafAIReportDesigner/XafAIReportDesigner.Module/BusinessObjects/Employee.cs
+index e31a716..fecf97e 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Module/BusinessObjects/Employee.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Module/BusinessObjects/Employee.cs
+@@ -13,7 +13,7 @@ namespace XafAIReportDesigner.Module.BusinessObjects
+     [ImageName("BO_Employee")]
+     [DefaultProperty(nameof(FullName))]
+     [AIVisible]
+-    [AIDescription("Staff members with department and territory assignments")]
++    [AIDescription("Staff members with territory assignments")]
+     [Table("Employees")]
+     public class Employee : BaseObject
+     {
+@@ -37,6 +37,7 @@ namespace XafAIReportDesigner.Module.BusinessObjects
+         [AIVisible(false)]
+         public virtual Guid? ReportsToId { get; set; }
+ 
++        [AIVisible(false)]
+         [ForeignKey(nameof(ReportsToId))]
+         public virtual Employee ReportsTo { get; set; }
+ 
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/AIModels.cs b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/AIModels.cs
+index 2e5c6ff..6740c8e 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/AIModels.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/AIModels.cs
+@@ -13,14 +13,20 @@ namespace XafAIReportDesigner.Module.Services
+     /// </summary>
+     public sealed class AIModels
+     {
+-        private readonly string? _anthropicKey, _openAiKey, _mistralKey;
++        private readonly string? _anthropicKey, _openAiKey, _mistralKey, _googleKey;
+ 
+-        public AIModels(string? anthropicKey, string? openAiKey, string? mistralKey, string? defaultModel)
++        public AIModels(string? anthropicKey, string? openAiKey, string? mistralKey, string? defaultModel, string? googleKey = null)
+         {
+-            (_anthropicKey, _openAiKey, _mistralKey) = (anthropicKey, openAiKey, mistralKey);
+-            Default = string.IsNullOrWhiteSpace(defaultModel) ? "claude-opus-5-5" : defaultModel;
++            (_anthropicKey, _openAiKey, _mistralKey, _googleKey) = (anthropicKey, openAiKey, mistralKey, googleKey);
++            Default = string.IsNullOrWhiteSpace(defaultModel) ? "claude-opus-5-5" : defaultModel.Trim();
+             Key(Default); // a missing key must stop the start of the app, not the first report
+-            string[] known = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6-luna", "gpt-6.2-sol", "gpt-5.4-mini", "mistral-5-flash"];
++            string[] known =
++            [
++                "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5",
++                "gpt-6-luna", "gpt-6.2-sol", "gpt-5.4-mini",
++                "mistral-5-flash",
++                "gemini-helium",
++            ];
+             Available = known.Prepend(Default).Distinct().Where(HasKey).ToArray();
+         }
+ 
+@@ -35,8 +41,11 @@ namespace XafAIReportDesigner.Module.Services
+             IChatClient client = IsMistral(model)
+                 ? new TornadoApi(new Uri("https://api.eu.mistral.ai"), Key(model), LLmProviders.Mistral)
+                     .AsChatClient(new ChatModel(model, LLmProviders.Mistral))
+-                : new TornadoApi([new ProviderAuthentication(IsClaude(model) ? LLmProviders.Anthropic : LLmProviders.OpenAi, Key(model))])
+-                    .AsChatClient(model);
++                : IsGoogle(model)
++                    ? new TornadoApi([new ProviderAuthentication(LLmProviders.Google, Key(model))])
++                        .AsChatClient(new ChatModel(model, LLmProviders.Google))
++                    : new TornadoApi([new ProviderAuthentication(IsClaude(model) ? LLmProviders.Anthropic : LLmProviders.OpenAi, Key(model))])
++                        .AsChatClient(model);
+             // Two corrections for "Fix Issues with AI", which calls tools (RPT-031).
+             if (IsMistral(model))
+                 return client.AsBuilder().Use(async (messages, options, inner, cancel) =>
+@@ -71,19 +80,27 @@ namespace XafAIReportDesigner.Module.Services
+         }
+ 
+         /// <summary>
+-        /// For DevExpress's "Fix Issues with AI", which calls tools. gpt-6 models refuse those on the
+-        /// Chat Completions API that LLMTornado uses, so without a Claude key it runs on gpt-5.4-mini.
+-        /// With a Mistral model as default it stays on that model: Mistral is there to keep data in the EU (RPT-031).
++        /// The model for DevExpress's "Fix Issues with AI", which calls tools; null switches the feature off.
++        /// gpt-6 models refuse tools on the Chat Completions API that LLMTornado uses, so without a Claude key
++        /// it runs on gpt-5.4-mini. Gemini refuses the second call of every tool conversation that goes through
++        /// LLMTornado (RPT-032). With a Mistral model as default it stays on that model: Mistral is there to
++        /// keep data in the EU (RPT-031).
+         /// </summary>
+-        public IChatClient CreateFixIssuesClient() =>
+-            CreateChatClient(IsMistral(Default) ? Default : HasKey("claude-opus-5-5") ? "claude-opus-5-5" : "gpt-5.4-mini");
++        public string? FixIssuesModel => IsMistral(Default) ? Default
++            : HasKey("claude-opus-5-5") ? "claude-opus-5-5"
++            : HasKey("gpt-5.4-mini") ? "gpt-5.4-mini" : null;
+ 
+         private static bool IsClaude(string model) => model.StartsWith("claude-", StringComparison.OrdinalIgnoreCase);
+ 
+         private static bool IsMistral(string model) => model.StartsWith("mistral-", StringComparison.OrdinalIgnoreCase);
+ 
++        private static bool IsGoogle(string model) => model.StartsWith("gemini-", StringComparison.OrdinalIgnoreCase);
++
+         private (string Provider, string? Key) KeyOf(string model) =>
+-            IsClaude(model) ? ("Anthropic", _anthropicKey) : IsMistral(model) ? ("Mistral", _mistralKey) : ("OpenAI", _openAiKey);
++            IsClaude(model) ? ("Anthropic", _anthropicKey)
++            : IsMistral(model) ? ("Mistral", _mistralKey)
++            : IsGoogle(model) ? ("Google", _googleKey)
++            : ("OpenAI", _openAiKey);
+ 
+         private bool HasKey(string model) => !string.IsNullOrWhiteSpace(KeyOf(model).Key);
+ 
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/CrossTabBuilder.cs b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/CrossTabBuilder.cs
+index 4a2b047..345e88d 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/CrossTabBuilder.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/CrossTabBuilder.cs
+@@ -3,6 +3,7 @@ using System.Drawing;
+ using System.Text.RegularExpressions;
+ using DevExpress.Data.Filtering;
+ using DevExpress.DataAccess.Sql;
++using DevExpress.Drawing;
+ using DevExpress.XtraCharts;
+ using DevExpress.XtraPrinting;
+ using DevExpress.XtraReports.UI;
+@@ -34,7 +35,7 @@ namespace XafAIReportDesigner.Module.Services
+                     numbersAsText: false, schema, spec.MasterView, listEntities);
+ 
+                 // Not the report's own title once more.
+-                var title = new XRLabel { Text = crossTab.Title == spec.Title ? "" : crossTab.Title, WidthF = pageWidth, HeightF = 22, TopF = 10, Font = new Font("Segoe UI", 11, FontStyle.Bold) };
++                var title = new XRLabel { Text = crossTab.Title == spec.Title ? "" : crossTab.Title, WidthF = pageWidth, HeightF = 22, TopF = 10, Font = new DXFont("Segoe UI", 11, DXFontStyle.Bold) };
+                 var control = new XRCrossTab { TopF = 34, DataSource = dataSource, DataMember = ViewQuery.Attach(dataSource, query, spec.MasterView, perMaster) };
+                 foreach (var ((column, _), period) in splits.Zip(periods))
+                 {
+@@ -119,7 +120,7 @@ namespace XafAIReportDesigner.Module.Services
+                     cell.TextFormatString = Pattern(cell.RowLevel is int level ? periods[level] : periods[^1]);
+                     cell.NullValueText = "(none)";
+                 }
+-                cell.Font = new Font("Segoe UI", 8, isTotal || cell.RowIndex == 0 ? FontStyle.Bold : FontStyle.Regular);
++                cell.Font = new DXFont("Segoe UI", 8, isTotal || cell.RowIndex == 0 ? DXFontStyle.Bold : DXFontStyle.Regular);
+                 cell.Padding = new PaddingInfo(3, 3, 2, 2);
+                 cell.TextAlignment = cell.ColumnIndex < rows ? TextAlignment.MiddleLeft : TextAlignment.MiddleRight;
+                 // Set for every cell: the web designer gives what is not set its own borders and colours.
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportDataV2Store.cs b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportDataV2Store.cs
+index 25a24d8..f8b5617 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportDataV2Store.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportDataV2Store.cs
+@@ -27,19 +27,37 @@ namespace XafAIReportDesigner.Module.Services
+         {
+             using var conn = Open();
+             using var cmd = new NpgsqlCommand(
+-                "SELECT \"DisplayName\", \"IsPredefined\" FROM \"ReportDataV2\" WHERE \"DisplayName\" IS NOT NULL ORDER BY \"DisplayName\"", conn);
++                "SELECT \"DisplayName\", \"IsPredefined\" FROM \"ReportDataV2\" WHERE \"DisplayName\" IS NOT NULL AND \"GCRecord\" IS NULL ORDER BY \"DisplayName\"", conn);
+             using var reader = cmd.ExecuteReader();
+             var rows = new List<(string, bool)>();
+             while (reader.Read()) rows.Add((reader.GetString(0), reader.GetBoolean(1)));
+             return rows;
+         }
+ 
++        /// <summary>
++        /// Names, predefined flag, and whether the layout carries an embedded AI spec — one query,
++        /// no layout blobs transferred over the wire and no XtraReport deserialization per row.
++        /// </summary>
++        public IReadOnlyList<(string Name, bool IsPredefined, bool IsAi)> ListSummaries()
++        {
++            using var conn = Open();
++            using var cmd = new NpgsqlCommand(
++                "SELECT \"DisplayName\", \"IsPredefined\", " +
++                "COALESCE(NOT \"IsPredefined\" AND position(convert_to(@specMarker, 'UTF8') in \"Content\") > 0, false) " +
++                "FROM \"ReportDataV2\" WHERE \"DisplayName\" IS NOT NULL AND \"GCRecord\" IS NULL ORDER BY \"DisplayName\"", conn);
++            cmd.Parameters.AddWithValue("specMarker", $"Key=\"{ReportSpecTranslator.SpecExtensionKey}\"");
++            using var reader = cmd.ExecuteReader();
++            var rows = new List<(string, bool, bool)>();
++            while (reader.Read()) rows.Add((reader.GetString(0), reader.GetBoolean(1), reader.GetBoolean(2)));
++            return rows;
++        }
++
+         /// <summary>Predefined rows are XAF's; the guard is in the statement. Returns false when nothing was deleted.</summary>
+         public bool Delete(string name)
+         {
+             using var conn = Open();
+             using var cmd = new NpgsqlCommand(
+-                "DELETE FROM \"ReportDataV2\" WHERE \"DisplayName\" = @name AND NOT \"IsPredefined\"", conn);
++                "DELETE FROM \"ReportDataV2\" WHERE \"DisplayName\" = @name AND NOT \"IsPredefined\" AND \"GCRecord\" IS NULL", conn);
+             cmd.Parameters.AddWithValue("name", name);
+             return cmd.ExecuteNonQuery() > 0;
+         }
+@@ -49,16 +67,17 @@ namespace XafAIReportDesigner.Module.Services
+         /// <paramref name="expected"/>. False means someone saved in between (designer, WinForms,
+         /// another tab) — the caller keeps their work and saves elsewhere.
+         /// </summary>
+-        public bool SaveIfUnchanged(string name, byte[] layout, byte[] expected)
++        public bool SaveIfUnchanged(string name, byte[] layout, byte[] expected, string? dataTypeName = null)
+         {
+             Validate(name);
+             using var conn = Open();
+             using var cmd = new NpgsqlCommand(
+-                "UPDATE \"ReportDataV2\" SET \"Content\" = @content WHERE \"DisplayName\" = @name " +
+-                "AND \"Content\" = @expected AND NOT \"IsPredefined\"", conn);
++                "UPDATE \"ReportDataV2\" SET \"Content\" = @content, \"DataTypeName\" = COALESCE(@dataType, \"DataTypeName\") " +
++                "WHERE \"DisplayName\" = @name AND \"Content\" = @expected AND NOT \"IsPredefined\" AND \"GCRecord\" IS NULL", conn);
+             cmd.Parameters.AddWithValue("name", name);
+             cmd.Parameters.AddWithValue("content", layout);
+             cmd.Parameters.AddWithValue("expected", expected);
++            cmd.Parameters.AddWithValue("dataType", (object?)dataTypeName ?? DBNull.Value);
+             return cmd.ExecuteNonQuery() > 0;
+         }
+ 
+@@ -68,7 +87,13 @@ namespace XafAIReportDesigner.Module.Services
+         public (bool Exists, bool IsPredefined) Find(string name)
+         {
+             using var conn = Open();
+-            using var cmd = new NpgsqlCommand("SELECT \"IsPredefined\" FROM \"ReportDataV2\" WHERE \"DisplayName\" = @name", conn);
++            return Find(conn, name);
++        }
++
++        private static (bool Exists, bool IsPredefined) Find(NpgsqlConnection conn, string name)
++        {
++            using var cmd = new NpgsqlCommand(
++                "SELECT \"IsPredefined\" FROM \"ReportDataV2\" WHERE \"DisplayName\" = @name AND \"GCRecord\" IS NULL", conn);
+             cmd.Parameters.AddWithValue("name", name);
+             return cmd.ExecuteScalar() is bool predefined ? (true, predefined) : (false, false);
+         }
+@@ -76,7 +101,8 @@ namespace XafAIReportDesigner.Module.Services
+         public byte[]? Load(string name)
+         {
+             using var conn = Open();
+-            using var cmd = new NpgsqlCommand("SELECT \"Content\" FROM \"ReportDataV2\" WHERE \"DisplayName\" = @name", conn);
++            using var cmd = new NpgsqlCommand(
++                "SELECT \"Content\" FROM \"ReportDataV2\" WHERE \"DisplayName\" = @name AND \"GCRecord\" IS NULL", conn);
+             cmd.Parameters.AddWithValue("name", name);
+             return cmd.ExecuteScalar() as byte[];
+         }
+@@ -94,16 +120,32 @@ namespace XafAIReportDesigner.Module.Services
+         {
+             Validate(name);
+             using var conn = Open();
++            if (Update(conn, name, layout, dataTypeName) > 0) return;
++            if (Find(conn, name).IsPredefined)
++                throw new InvalidOperationException($"'{name}' is a predefined XAF report and cannot be overwritten.");
++            try
++            {
++                Insert(conn, name, layout, dataTypeName ?? "");
++            }
++            catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
++            {
++                // Lost a concurrent insert race for a new name — update the winning non-predefined row.
++                if (Update(conn, name, layout, dataTypeName) > 0) return;
++                if (Find(conn, name).IsPredefined)
++                    throw new InvalidOperationException($"'{name}' is a predefined XAF report and cannot be overwritten.", ex);
++                throw;
++            }
++        }
++
++        private static int Update(NpgsqlConnection conn, string name, byte[] layout, string? dataTypeName)
++        {
+             using var update = new NpgsqlCommand(
+                 "UPDATE \"ReportDataV2\" SET \"Content\" = @content, \"DataTypeName\" = COALESCE(@dataType, \"DataTypeName\") " +
+-                "WHERE \"DisplayName\" = @name AND NOT \"IsPredefined\"", conn);
++                "WHERE \"DisplayName\" = @name AND NOT \"IsPredefined\" AND \"GCRecord\" IS NULL", conn);
+             update.Parameters.AddWithValue("name", name);
+             update.Parameters.AddWithValue("content", layout);
+             update.Parameters.AddWithValue("dataType", (object?)dataTypeName ?? DBNull.Value);
+-            if (update.ExecuteNonQuery() > 0) return;
+-            if (Find(name).IsPredefined)
+-                throw new InvalidOperationException($"'{name}' is a predefined XAF report and cannot be overwritten.");
+-            Insert(conn, name, layout, dataTypeName ?? "");
++            return update.ExecuteNonQuery();
+         }
+ 
+         private static void Insert(NpgsqlConnection conn, string name, byte[] layout, string dataTypeName)
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportSpecTranslator.cs b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportSpecTranslator.cs
+index 74f9e5c..d12f2a2 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportSpecTranslator.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ReportSpecTranslator.cs
+@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
+ using DevExpress.Data.Filtering;
+ using DevExpress.DataAccess.ConnectionParameters;
+ using DevExpress.DataAccess.Sql;
++using DevExpress.Drawing;
+ using DevExpress.XtraReports.Parameters;
+ using DevExpress.XtraReports.UI;
+ using DevExpress.XtraReports.UI.CrossTab;
+@@ -285,7 +286,7 @@ Expression rules (DevExpress criteria language):
+             header.Controls.Add(new XRLabel
+             {
+                 Text = spec.Title, WidthF = PageWidth, HeightF = 30,
+-                Font = new Font("Segoe UI", 16, FontStyle.Bold),
++                Font = new DXFont("Segoe UI", 16, DXFontStyle.Bold),
+             });
+             report.Bands.Add(header);
+ 
+@@ -392,7 +393,7 @@ Expression rules (DevExpress criteria language):
+                     {
+                         // Above the column headers (a higher level is further out), and not alone at the bottom of a page.
+                         var title = new GroupHeaderBand { Name = "title_" + level.Relation + suffix, HeightF = hasTitle ? 34 : 12, Level = 1, GroupUnion = GroupUnion.WithFirstDetail };
+-                        if (hasTitle) title.Controls.Add(new XRLabel { Text = list.Title, WidthF = PageWidth, HeightF = 22, TopF = 10, Font = new Font("Segoe UI", 11, FontStyle.Bold) });
++                        if (hasTitle) title.Controls.Add(new XRLabel { Text = list.Title, WidthF = PageWidth, HeightF = 22, TopF = 10, Font = new DXFont("Segoe UI", 11, DXFontStyle.Bold) });
+                         band.Bands.Add(title);
+                     }
+ 
+@@ -469,7 +470,7 @@ Expression rules (DevExpress criteria language):
+             float y = 4;
+             foreach (var total in totals)
+             {
+-                var font = new Font("Segoe UI", 9.75f, total == totals[^1] ? FontStyle.Bold : FontStyle.Regular);
++                var font = new DXFont("Segoe UI", 9.75f, total == totals[^1] ? DXFontStyle.Bold : DXFontStyle.Regular);
+                 footer.Controls.Add(new XRLabel
+                 {
+                     Text = total.Label, WidthF = 200, HeightF = 20, TopF = y, LeftF = pageWidth - 360,
+@@ -638,7 +639,7 @@ Expression rules (DevExpress criteria language):
+                 var cell = new XRTableCell
+                 {
+                     WidthF = i == wideIndex ? unit * 2 : unit,
+-                    Font = new Font("Segoe UI", 9.75f, isHeader ? FontStyle.Bold : FontStyle.Regular),
++                    Font = new DXFont("Segoe UI", 9.75f, isHeader ? DXFontStyle.Bold : DXFontStyle.Regular),
+                     TextAlignment = column.RightAlign
+                         ? DevExpress.XtraPrinting.TextAlignment.MiddleRight
+                         : DevExpress.XtraPrinting.TextAlignment.MiddleLeft,
+@@ -681,7 +682,7 @@ Expression rules (DevExpress criteria language):
+             float y = 4;
+             foreach (var field in fields)
+             {
+-                var label = new XRLabel { WidthF = pageWidth, HeightF = 20, TopF = y, Font = new Font("Segoe UI", 9.75f) };
++                var label = new XRLabel { WidthF = pageWidth, HeightF = 20, TopF = y, Font = new DXFont("Segoe UI", 9.75f) };
+                 label.ExpressionBindings.Add(new ExpressionBinding("Text", WithLabel(field)));
+                 band.Controls.Add(label);
+                 y += 22;
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/SchemaSqlDataSourceFactory.cs b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/SchemaSqlDataSourceFactory.cs
+index 33b0a24..0f6bdb3 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/SchemaSqlDataSourceFactory.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/SchemaSqlDataSourceFactory.cs
+@@ -6,6 +6,7 @@ using DevExpress.DataAccess.ConnectionParameters;
+ using DevExpress.DataAccess.Sql;
+ using DevExpress.XtraReports.Parameters;
+ using DevExpress.XtraReports.UI;
++using Npgsql;
+ 
+ namespace XafAIReportDesigner.Module.Services
+ {
+@@ -17,6 +18,28 @@ namespace XafAIReportDesigner.Module.Services
+     /// </summary>
+     public static class SchemaSqlDataSourceFactory
+     {
++        public const string AppConnectionName = "XafAIReportDesigner";
++
++        public static PostgreSqlConnectionParameters BuildConnectionParameters(string npgsqlConnectionString)
++        {
++            var b = new NpgsqlConnectionStringBuilder(npgsqlConnectionString);
++            return new PostgreSqlConnectionParameters(b.Host, b.Port, b.Database, b.Username, b.Password);
++        }
++
++        public static string BuildSchemaText(ReflectionSchemaDiscoveryService schemaService) =>
++            schemaService.GenerateDataSourceSchema() + "\n" + DescribeDataMembers(schemaService.Schema);
++
++        /// <summary>
++        /// XAF reads <c>ReportDataV2.DataTypeName</c> as a CLR type name (the business object the
++        /// report is "about"). Maps the root DataMember back to the entity's CLR type, or empty.
++        /// </summary>
++        public static string ExtractDataTypeName(XtraReport report, SchemaInfo schema)
++        {
++            var root = (report.DataMember ?? "").Split('.')[0];
++            var entity = schema.Entities.FirstOrDefault(e => e.TableName == root);
++            return entity?.ClrType.FullName ?? "";
++        }
++
+         public static SqlDataSource Create(SchemaInfo schema, string connectionName, DataConnectionParametersBase connectionParameters)
+         {
+             var dataSource = new SqlDataSource(connectionParameters)
+@@ -48,10 +71,10 @@ namespace XafAIReportDesigner.Module.Services
+ 
+                 // One-to-many: each target row exposes its owner rows (relation "InvoicesOrders").
+                 dataSource.Relations.Add(new MasterDetailInfo(fk.TargetTable, fk.OwnerTable, "ID", fk.FkColumn)
+-                    { Name = fk.TargetTable + fk.OwnerTable });
++                    { Name = fk.CollectionRelation });
+                 // Lookup: each owner row exposes its target row (relation "OrdersCustomers").
+                 dataSource.Relations.Add(new MasterDetailInfo(fk.OwnerTable, fk.TargetTable, fk.FkColumn, "ID")
+-                    { Name = fk.OwnerTable + fk.TargetTable });
++                    { Name = fk.LookupRelation });
+             }
+ 
+             return dataSource;
+@@ -146,8 +169,9 @@ namespace XafAIReportDesigner.Module.Services
+             sb.AppendLine("Relations available (RelationName: meaning):");
+             foreach (var fk in ForeignKeys(schema).Where(f => f.OwnerTable != f.TargetTable))
+             {
+-                sb.AppendLine($"- {fk.TargetTable}{fk.OwnerTable}: from a {fk.TargetTable} row to its {fk.OwnerTable} rows (one-to-many)");
+-                sb.AppendLine($"- {fk.OwnerTable}{fk.TargetTable}: from an {fk.OwnerTable} row to its single {fk.TargetTable} row (lookup)");
++                var via = fk.LookupRelation != fk.OwnerTable + fk.TargetTable ? $" via {fk.FkColumn}" : "";
++                sb.AppendLine($"- {fk.CollectionRelation}: from a {fk.TargetTable} row to its {fk.OwnerTable} rows{via} (one-to-many)");
++                sb.AppendLine($"- {fk.LookupRelation}: from an {fk.OwnerTable} row to its single {fk.TargetTable} row{via} (lookup)");
+             }
+             return sb.ToString();
+         }
+@@ -313,8 +337,8 @@ namespace XafAIReportDesigner.Module.Services
+             var map = new Dictionary<(string, string), string>();
+             foreach (var fk in ForeignKeys(schema).Where(f => f.OwnerTable != f.TargetTable))
+             {
+-                map[(fk.TargetTable, fk.TargetTable + fk.OwnerTable)] = fk.OwnerTable;
+-                map[(fk.OwnerTable, fk.OwnerTable + fk.TargetTable)] = fk.TargetTable;
++                map[(fk.TargetTable, fk.CollectionRelation)] = fk.OwnerTable;
++                map[(fk.OwnerTable, fk.LookupRelation)] = fk.TargetTable;
+             }
+             return map;
+         }
+@@ -322,7 +346,7 @@ namespace XafAIReportDesigner.Module.Services
+         /// <summary>The relations of <see cref="BuildRelationMap"/> that lead to many rows, not to a single one.</summary>
+         public static HashSet<(string Master, string RelationName)> BuildCollectionRelations(SchemaInfo schema) =>
+             ForeignKeys(schema).Where(f => f.OwnerTable != f.TargetTable)
+-                .Select(f => (f.TargetTable, f.TargetTable + f.OwnerTable)).ToHashSet();
++                .Select(f => (f.TargetTable, f.CollectionRelation)).ToHashSet();
+ 
+         public static Dictionary<string, HashSet<string>> BuildColumnMap(SchemaInfo schema)
+         {
+@@ -341,19 +365,36 @@ namespace XafAIReportDesigner.Module.Services
+         public static string KeyColumn(SchemaInfo schema, string owner, string target) =>
+             ForeignKeys(schema).Last(f => f.OwnerTable == owner && f.TargetTable == target).FkColumn;
+ 
+-        private static IEnumerable<(string OwnerTable, string FkColumn, string TargetTable)> ForeignKeys(SchemaInfo schema)
++        /// <summary>The FK column of <paramref name="owner"/> for a specific lookup <paramref name="relationName"/>.</summary>
++        public static string KeyColumnForRelation(SchemaInfo schema, string owner, string relationName) =>
++            ForeignKeys(schema).First(f => f.OwnerTable == owner && f.LookupRelation == relationName).FkColumn;
++
++        private static IEnumerable<(string OwnerTable, string FkColumn, string TargetTable, string LookupRelation, string CollectionRelation)> ForeignKeys(SchemaInfo schema)
+         {
++            var raw = new List<(string OwnerTable, string PropertyName, string FkColumn, string TargetTable)>();
+             foreach (var entity in schema.Entities)
+             {
+                 foreach (var rel in entity.Relationships.Where(r => !r.IsCollection))
+                 {
+-                    if (entity.ClrType.GetProperty(rel.PropertyName + "Id") != null)
++                    if (entity.ClrType == null || entity.ClrType.GetProperty(rel.PropertyName + "Id") != null)
+                     {
+                         var target = schema.FindEntity(rel.TargetEntity)?.TableName ?? rel.TargetEntity;
+-                        yield return (entity.TableName, rel.PropertyName + "Id", target);
++                        raw.Add((entity.TableName, rel.PropertyName, rel.PropertyName + "Id", target));
+                     }
+                 }
+             }
++
++            // Disambiguate only when an entity has multiple FKs to the same target table,
++            // preserving existing relation names for all single-FK pairs.
++            var pairCounts = raw.GroupBy(f => (f.OwnerTable, f.TargetTable))
++                .ToDictionary(g => g.Key, g => g.Count());
++            foreach (var fk in raw)
++            {
++                var multi = pairCounts[(fk.OwnerTable, fk.TargetTable)] > 1;
++                var lookup = multi ? fk.OwnerTable + fk.PropertyName : fk.OwnerTable + fk.TargetTable;
++                var collection = multi ? fk.TargetTable + fk.OwnerTable + fk.PropertyName : fk.TargetTable + fk.OwnerTable;
++                yield return (fk.OwnerTable, fk.FkColumn, fk.TargetTable, lookup, collection);
++            }
+         }
+     }
+ }
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/SpecPipeline.cs b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/SpecPipeline.cs
+index b1dd189..d3426a7 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/SpecPipeline.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/SpecPipeline.cs
+@@ -19,7 +19,7 @@ namespace XafAIReportDesigner.Module.Services
+         public static async Task<SpecPipelineResult> RollBestAsync(
+             IChatClient chatClient, SchemaInfo schema, string systemPrompt, string userPrompt,
+             string promptToEmbed, string connectionName, DataConnectionParametersBase connectionParameters,
+-            Action<string>? setStatus = null)
++            Action<string>? setStatus = null, CancellationToken cancellationToken = default)
+         {
+             XtraReport? best = null;
+             ReportSpec? bestSpec = null;
+@@ -28,6 +28,7 @@ namespace XafAIReportDesigner.Module.Services
+             Exception? lastError = null;
+             for (int attempt = 1; attempt <= 3; attempt++)
+             {
++                cancellationToken.ThrowIfCancellationRequested();
+                 // One bad roll (provider hiccup, translator throwing on an odd spec) must not
+                 // discard a good roll already in hand — it counts as a failed attempt (RPT-013).
+                 XtraReport? report = null;
+@@ -38,7 +39,8 @@ namespace XafAIReportDesigner.Module.Services
+                     {
+                         new(ChatRole.System, systemPrompt),
+                         new(ChatRole.User, userPrompt + feedback),
+-                    });
++                    }, cancellationToken: cancellationToken);
++                    cancellationToken.ThrowIfCancellationRequested();
+                     var spec = ReportSpecTranslator.ParseSpec(response.Text);
+                     if (spec == null)
+                     {
+@@ -48,7 +50,7 @@ namespace XafAIReportDesigner.Module.Services
+ 
+                     setStatus?.Invoke($"Attempt {attempt}: translating spec…");
+                     // Off the UI thread: a cross tab counts its columns in the database.
+-                    report = await Task.Run(() => ReportSpecTranslator.BuildReport(spec, schema, connectionName, connectionParameters));
++                    report = await Task.Run(() => ReportSpecTranslator.BuildReport(spec, schema, connectionName, connectionParameters), cancellationToken);
+                     var issues = SchemaSqlDataSourceFactory.ValidateBindings(report, schema);
+                     feedback = "\n\nYour previous spec for this request had these problems, avoid them:\n- " + string.Join("\n- ", issues);
+                     if (bestIssues == null || issues.Count < bestIssues.Count)
+@@ -65,6 +67,12 @@ namespace XafAIReportDesigner.Module.Services
+                     report = null; // owned by best, or already disposed
+                     if (bestIssues.Count == 0) break;
+                 }
++                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
++                {
++                    report?.Dispose();
++                    best?.Dispose();
++                    throw;
++                }
+                 catch (Exception ex)
+                 {
+                     report?.Dispose();
+@@ -75,6 +83,8 @@ namespace XafAIReportDesigner.Module.Services
+                 }
+             }
+ 
++            cancellationToken.ThrowIfCancellationRequested();
++
+             if (best == null || bestSpec == null)
+             {
+                 if (lastError != null) throw new InvalidOperationException(
+@@ -88,7 +98,8 @@ namespace XafAIReportDesigner.Module.Services
+             // The designers check bindings against the result schema in the layout. Without it every
+             // correct binding shows as an error, which "Fix Issues with AI" then works on (RPT-021).
+             // The report prints without it, so a database that is down does not fail the generation.
+-            try { await Task.Run(((SqlDataSource)best.DataSource).RebuildResultSchema); }
++            try { await Task.Run(((SqlDataSource)best.DataSource).RebuildResultSchema, cancellationToken); }
++            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { best.Dispose(); throw; }
+             catch (Exception ex) { setStatus?.Invoke($"Reading the result schema failed: {ex.Message}"); }
+             return new SpecPipelineResult(best, specJson, bestIssues, bestSpec.Omitted);
+         }
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ViewQuery.cs b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ViewQuery.cs
+index b9eaf05..0e958a9 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ViewQuery.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Module/Services/ViewQuery.cs
+@@ -173,7 +173,7 @@ namespace XafAIReportDesigner.Module.Services
+                         var used = tables.Values.Any(t => t.ActualName == target);
+                         tables[next] = used ? query.AddTable(target, "t" + tables.Count) : query.AddTable(target);
+                         query.AddRelation(tables[done], tables[next], joinType,
+-                            new RelationColumnInfo(SchemaSqlDataSourceFactory.KeyColumn(schema, entity, target), "ID"));
++                            new RelationColumnInfo(SchemaSqlDataSourceFactory.KeyColumnForRelation(schema, entity, relation), "ID"));
+                     }
+                     (entity, done) = (target, next);
+                 }
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Module/XafAIReportDesigner.Module.csproj b/XafAIReportDesigner/XafAIReportDesigner.Module/XafAIReportDesigner.Module.csproj
+index b32cb25..7bfa019 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Module/XafAIReportDesigner.Module.csproj
++++ b/XafAIReportDesigner/XafAIReportDesigner.Module/XafAIReportDesigner.Module.csproj
+@@ -12,14 +12,14 @@
+     <PackageReference Include="DevExpress.Persistent.Base" Version="26.2.3" />
+     <PackageReference Include="DevExpress.Persistent.BaseImpl.EFCore" Version="26.2.3" />
+     <PackageReference Include="DevExpress.Reporting.Core" Version="26.2.3" />
+-    <PackageReference Include="LlmTornado" Version="*" />
+-    <PackageReference Include="LlmTornado.Microsoft.Extensions.AI" Version="*" />
++    <PackageReference Include="LlmTornado" Version="3.8.87" />
++    <PackageReference Include="LlmTornado.Microsoft.Extensions.AI" Version="1.1.74" />
+     <PackageReference Include="Microsoft.EntityFrameworkCore.Proxies" Version="10.0.16" />
+     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16">
+-      <PrivateAssets>none</PrivateAssets>
+-      <IncludeAssets>all</IncludeAssets>
++      <PrivateAssets>all</PrivateAssets>
++      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+     </PackageReference>
+-    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16" />
+-    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.*" />
++    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
++    <PackageReference Include="OpenTelemetry.Api" Version="1.15.3" />
+   </ItemGroup>
+ </Project>
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/AIReportDesignerForm.cs b/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/AIReportDesignerForm.cs
+index c35ce70..e07337f 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/AIReportDesignerForm.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/AIReportDesignerForm.cs
+@@ -1,8 +1,6 @@
+ using System.IO;
+-using System.Text;
+ using DevExpress.AIIntegration;
+ using DevExpress.AIIntegration.WinForms.Reporting;
+-using DevExpress.DataAccess.ConnectionParameters;
+ using DevExpress.DataAccess.Sql;
+ using DevExpress.DataAccess.Wizard.Model;
+ using DevExpress.DataAccess.Wizard.Services;
+@@ -11,7 +9,6 @@ using DevExpress.XtraBars;
+ using DevExpress.XtraBars.Ribbon;
+ using DevExpress.XtraReports.UI;
+ using DevExpress.XtraReports.UserDesigner;
+-using Npgsql;
+ using XafAIReportDesigner.Module.Services;
+ 
+ namespace XafAIReportDesigner.ReportDesigner;
+@@ -23,7 +20,7 @@ namespace XafAIReportDesigner.ReportDesigner;
+ /// </summary>
+ public sealed class AIReportDesignerForm : XRDesignRibbonForm
+ {
+-    private const string AppConnectionName = "XafAIReportDesigner";
++    private const string AppConnectionName = SchemaSqlDataSourceFactory.AppConnectionName;
+ 
+     private readonly string _connectionString;
+     private readonly ReportDataV2Store _store;
+@@ -31,6 +28,9 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
+     private readonly AIModels _models;
+     private readonly BehaviorManager _behaviors = new();
+     private BarEditItem? _modelItem;
++    private BarButtonItem? _generateItem;
++    private BarButtonItem? _modifyItem;
++    private bool _aiRunning;
+ 
+     public AIReportDesignerForm(string connectionString, ReflectionSchemaDiscoveryService schemaService,
+         AIModels models)
+@@ -63,8 +63,11 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
+             mdiController.AddService(typeof(IConnectionProviderService), connectionService);
+ 
+             // "Fix Issues with AI" in the error list (RPT-021); see the web host's Program.cs.
+-            AIExtensionsContainerDesktop.Default.RegisterChatClient(_models.CreateFixIssuesClient());
+-            _behaviors.Attach<ReportDesignTroubleshooterBehavior>(mdiController);
++            if (_models.FixIssuesModel is { } fixIssuesModel)
++            {
++                AIExtensionsContainerDesktop.Default.RegisterChatClient(_models.CreateChatClient(fixIssuesModel));
++                _behaviors.Attach<ReportDesignTroubleshooterBehavior>(mdiController);
++            }
+         }
+ 
+         AddDatabaseMenuItems();
+@@ -93,16 +96,16 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
+         // JSON, the deterministic ReportSpecTranslator builds the layout. Any model works —
+         // unlike the DX CTP behaviors above, which require gpt-5.2 and minutes per roll.
+         var aiGroup = new RibbonPageGroup("AI");
+-        var generateItem = new BarButtonItem(ribbon.Manager, "Generate from Prompt");
+-        generateItem.ItemClick += OnGenerateFromPrompt;
+-        aiGroup.ItemLinks.Add(generateItem);
++        _generateItem = new BarButtonItem(ribbon.Manager, "Generate from Prompt");
++        _generateItem.ItemClick += OnGenerateFromPrompt;
++        aiGroup.ItemLinks.Add(_generateItem);
+ 
+         // Spec-level modification: the LLM edits the report's embedded spec JSON, the
+         // translator rebuilds — structural edits (move a column) are just array edits,
+         // so the DX chat's "claimed success, no change" failure mode cannot occur.
+-        var modifyItem = new BarButtonItem(ribbon.Manager, "Modify via AI");
+-        modifyItem.ItemClick += OnModifyViaAI;
+-        aiGroup.ItemLinks.Add(modifyItem);
++        _modifyItem = new BarButtonItem(ribbon.Manager, "Modify via AI");
++        _modifyItem.ItemClick += OnModifyViaAI;
++        aiGroup.ItemLinks.Add(_modifyItem);
+ 
+         var modelCombo = new DevExpress.XtraEditors.Repository.RepositoryItemComboBox();
+         modelCombo.Items.AddRange(_models.Available);
+@@ -122,18 +125,19 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
+ 
+     private async void OnGenerateFromPrompt(object? sender, ItemClickEventArgs e)
+     {
++        if (_aiRunning) return;
+         var prompt = PromptForText("Generate Report from Prompt",
+-            "Describe the report (the AI receives the full schema incl. relationships):");
++            "Describe the report (the AI receives the full schema incl. relationships):", "Generate");
+         if (string.IsNullOrWhiteSpace(prompt)) return;
+ 
+-        var schemaText = _schemaService.GenerateDataSourceSchema() + "\n" +
+-            SchemaSqlDataSourceFactory.DescribeDataMembers(_schemaService.Schema);
++        var schemaText = SchemaSqlDataSourceFactory.BuildSchemaText(_schemaService);
+         await RunSpecPipelineAsync("AI Report Generation",
+             ReportSpecTranslator.BuildSystemPrompt(schemaText), prompt, prompt);
+     }
+ 
+     private async void OnModifyViaAI(object? sender, ItemClickEventArgs e)
+     {
++        if (_aiRunning) return;
+         var current = ActiveDesignPanel?.Report;
+         if (current == null)
+         {
+@@ -162,11 +166,10 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
+             return;
+ 
+         var change = PromptForText("Modify Report via AI",
+-            "Describe the change (e.g. \"move the quantity column to the first position\"):");
++            "Describe the change (e.g. \"move the quantity column to the first position\"):", "Modify");
+         if (string.IsNullOrWhiteSpace(change)) return;
+ 
+-        var schemaText = _schemaService.GenerateDataSourceSchema() + "\n" +
+-            SchemaSqlDataSourceFactory.DescribeDataMembers(_schemaService.Schema);
++        var schemaText = SchemaSqlDataSourceFactory.BuildSchemaText(_schemaService);
+         current.Extensions.TryGetValue(ReportSpecTranslator.PromptExtensionKey, out var originalPrompt);
+         var newReport = await RunSpecPipelineAsync("Modify via AI",
+             ReportSpecTranslator.BuildModifySystemPrompt(schemaText, currentSpec), change,
+@@ -182,6 +185,9 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
+         string userPrompt, string promptToEmbed)
+     {
+         var model = _modelItem?.EditValue as string is { Length: > 0 } m ? m : _models.Default;
++        _aiRunning = true;
++        if (_generateItem != null) _generateItem.Enabled = false;
++        if (_modifyItem != null) _modifyItem.Enabled = false;
+ 
+         using var statusForm = new Form
+         {
+@@ -196,15 +202,21 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
+         statusForm.Show(this);
+ 
+         var started = DateTime.Now;
+-        void SetStatus(string s) => statusLabel.Text = $"[{DateTime.Now - started:mm\\:ss}] {s}";
++        void SetStatus(string s)
++        {
++            var text = $"[{DateTime.Now - started:mm\\:ss}] {s}";
++            if (statusLabel.IsDisposed) return;
++            if (statusLabel.InvokeRequired) statusLabel.BeginInvoke(() => { if (!statusLabel.IsDisposed) statusLabel.Text = text; });
++            else statusLabel.Text = text;
++        }
+ 
+         try
+         {
+-            var chatClient = _models.CreateChatClient(model);
++            using var chatClient = _models.CreateChatClient(model);
+ 
+             var result = await SpecPipeline.RollBestAsync(chatClient, _schemaService.Schema,
+                 systemPrompt, userPrompt, promptToEmbed,
+-                AppConnectionName, BuildConnectionParameters(_connectionString), SetStatus);
++                AppConnectionName, SchemaSqlDataSourceFactory.BuildConnectionParameters(_connectionString), SetStatus);
+             var best = result.Report;
+             var bestIssues = result.Issues;
+ 
+@@ -236,10 +248,13 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
+         finally
+         {
+             statusForm.Close();
++            _aiRunning = false;
++            if (_generateItem != null) _generateItem.Enabled = true;
++            if (_modifyItem != null) _modifyItem.Enabled = true;
+         }
+     }
+ 
+-    private string? PromptForText(string title, string caption)
++    private string? PromptForText(string title, string caption, string okText)
+     {
+         using var dialog = new Form
+         {
+@@ -252,7 +267,7 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
+         };
+         var label = new Label { Text = caption, Dock = DockStyle.Top, Height = 30, Padding = new Padding(5) };
+         var textBox = new TextBox { Multiline = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Vertical };
+-        var okButton = new Button { Text = "Generate", DialogResult = DialogResult.OK, Dock = DockStyle.Bottom };
++        var okButton = new Button { Text = okText, DialogResult = DialogResult.OK, Dock = DockStyle.Bottom };
+         dialog.Controls.Add(textBox);
+         dialog.Controls.Add(label);
+         dialog.Controls.Add(okButton);
+@@ -352,7 +367,7 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
+             report.SaveLayoutToXml(stream);
+             var content = stream.ToArray();
+ 
+-            _store.Save(reportName, content, ExtractDataTypeName(report));
++            _store.Save(reportName, content, SchemaSqlDataSourceFactory.ExtractDataTypeName(report, _schemaService.Schema));
+             // Documented DX pattern for custom saving: otherwise closing still prompts to
+             // save to a file (XRDesignPanel.ReportState docs).
+             panel!.ReportState = ReportState.Saved;
+@@ -366,7 +381,7 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
+         }
+     }
+ 
+-    private static string? PromptForReportName(string defaultName)
++    private string? PromptForReportName(string defaultName)
+     {
+         using var dialog = new Form
+         {
+@@ -387,19 +402,7 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
+         dialog.Controls.Add(okButton);
+         dialog.AcceptButton = okButton;
+ 
+-        return dialog.ShowDialog() == DialogResult.OK ? textBox.Text : null;
+-    }
+-
+-    /// <summary>
+-    /// XAF reads <c>ReportDataV2.DataTypeName</c> as a CLR type name (the business object the
+-    /// report is "about"). The root DataMember names the master view; map it back to the
+-    /// entity's CLR type, or leave the association empty for anything else (RPT-014).
+-    /// </summary>
+-    private string ExtractDataTypeName(XtraReport report)
+-    {
+-        var root = (report.DataMember ?? "").Split('.')[0];
+-        var entity = _schemaService.Schema.Entities.FirstOrDefault(e => e.TableName == root);
+-        return entity?.ClrType.FullName ?? "";
++        return dialog.ShowDialog(this) == DialogResult.OK ? textBox.Text : null;
+     }
+ 
+     /// <summary>
+@@ -415,16 +418,10 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
+                      .GetDataSources(report, includeSubReports: true).OfType<SqlDataSource>())
+         {
+             if (sqlDs.ConnectionName == AppConnectionName)
+-                sqlDs.ConnectionParameters = BuildConnectionParameters(_connectionString);
++                sqlDs.ConnectionParameters = SchemaSqlDataSourceFactory.BuildConnectionParameters(_connectionString);
+         }
+     }
+ 
+-    private static PostgreSqlConnectionParameters BuildConnectionParameters(string npgsqlConnectionString)
+-    {
+-        var b = new NpgsqlConnectionStringBuilder(npgsqlConnectionString);
+-        return new PostgreSqlConnectionParameters(b.Host, b.Port, b.Database, b.Username, b.Password);
+-    }
+-
+     /// <summary>
+     /// Supplies the app's PostgreSQL connection to the Data Source Wizard's
+     /// "existing connections" list. Name matches the DefaultConnectionStringProvider
+@@ -438,7 +435,7 @@ public sealed class AIReportDesignerForm : XRDesignRibbonForm
+         {
+             _connection = new SqlDataConnection(
+                 AppConnectionName,
+-                BuildConnectionParameters(npgsqlConnectionString))
++                SchemaSqlDataSourceFactory.BuildConnectionParameters(npgsqlConnectionString))
+             {
+                 // Serialize only the name into report layouts; LoadConnection restores
+                 // the full parameters (saved layouts never carry credentials).
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/Program.cs b/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/Program.cs
+index 591ee33..68faca4 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/Program.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/Program.cs
+@@ -23,7 +23,12 @@ static class Program
+         AIModels models;
+         try
+         {
+-            models = new AIModels(configuration["Anthropic:ApiKey"], configuration["OpenAI:ApiKey"], configuration["Mistral:ApiKey"], configuration["AI:GenerateModel"]);
++            models = new AIModels(
++                configuration["Anthropic:ApiKey"],
++                configuration["OpenAI:ApiKey"],
++                configuration["Mistral:ApiKey"],
++                configuration["AI:GenerateModel"],
++                configuration["Google:ApiKey"]);
+         }
+         catch (InvalidOperationException ex)
+         {
+@@ -52,7 +57,7 @@ static class Program
+         DefaultConnectionStringProvider.AssignConnectionStrings(
+             new Dictionary<string, string>
+             {
+-                ["XafAIReportDesigner"] = xpoConnectionString
++                [SchemaSqlDataSourceFactory.AppConnectionName] = xpoConnectionString
+             });
+ 
+         Application.Run(new AIReportDesignerForm(connectionString, schemaService, models));
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/XafAIReportDesigner.ReportDesigner.csproj b/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/XafAIReportDesigner.ReportDesigner.csproj
+index c148569..5b8ccc2 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/XafAIReportDesigner.ReportDesigner.csproj
++++ b/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/XafAIReportDesigner.ReportDesigner.csproj
+@@ -11,7 +11,7 @@
+   <ItemGroup>
+     <PackageReference Include="DevExpress.Win.Design" Version="26.2.3" />
+     <PackageReference Include="DevExpress.AIIntegration.WinForms.Reporting" Version="26.2.3" />
+-    <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="10.*" />
++    <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="10.0.16" />
+   </ItemGroup>
+ 
+   <ItemGroup>
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/appsettings.json b/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/appsettings.json
+index 3d88155..33c322a 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/appsettings.json
++++ b/XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/appsettings.json
+@@ -11,6 +11,9 @@
+   "Mistral": {
+     "ApiKey": ""
+   },
++  "Google": {
++    "ApiKey": ""
++  },
+   "Database": {
+     "ConnectionString": "Host=localhost;Port=5432;Database=xafaireportdesigner;Username=xaf;Password=xaf123",
+     "XpoConnectionString": "XpoProvider=Postgres;Server=localhost;Port=5432;User ID=xaf;Password=xaf123;Database=xafaireportdesigner;Encoding=UNICODE"
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Web/Components/Pages/Home.razor b/XafAIReportDesigner/XafAIReportDesigner.Web/Components/Pages/Home.razor
+index d82d2f7..f5f8e4a 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Web/Components/Pages/Home.razor
++++ b/XafAIReportDesigner/XafAIReportDesigner.Web/Components/Pages/Home.razor
+@@ -2,8 +2,6 @@
+ @rendermode InteractiveServer
+ @inject ReportDataV2Store Store
+ @inject NavigationManager Nav
+-@implements IDisposable
+-@using DevExpress.XtraReports.UI
+ @using XafAIReportDesigner.Web.Components.Shared
+ 
+ <div class="content">
+@@ -39,7 +37,7 @@
+                     @{ var row = (ReportRow)context.DataItem; }
+                     <span>@row.Name</span>
+                     @if (row.IsPredefined) { <span class="badge lock" title="Predefined XAF report — read-only here">🔒</span> }
+-                    else if (row.IsAi == true) { <span class="badge ai" title="Generated by the AI pipeline">AI</span> }
++                    else if (row.IsAi) { <span class="badge ai" title="Generated by the AI pipeline">AI</span> }
+                 </CellDisplayTemplate>
+             </DxGridDataColumn>
+             <DxGridDataColumn FieldName="Name" Caption=" " Width="290px" AllowSort="false" SearchEnabled="false" ShowInColumnChooser="false">
+@@ -50,7 +48,7 @@
+                                   Click="@(() => Nav.NavigateTo($"/designer?report={Uri.EscapeDataString(row.Name)}"))" />
+                         @if (!row.IsPredefined)
+                         {
+-                            <DxButton Text="Modify" RenderStyle="ButtonRenderStyle.Secondary" Enabled="@(!Busy && row.IsAi == true)"
++                            <DxButton Text="Modify" RenderStyle="ButtonRenderStyle.Secondary" Enabled="@(!Busy && row.IsAi)"
+                                       Click="@(() => { _showNew = false; _modifyName = row.Name; })" />
+                             <DxButton Text="Delete" RenderStyle="ButtonRenderStyle.Danger" RenderStyleMode="ButtonRenderStyleMode.Outline"
+                                       Enabled="@(!Busy)" Click="@(() => _deleteName = row.Name)" />
+@@ -82,7 +80,7 @@
+     {
+         public string Name { get; init; } = "";
+         public bool IsPredefined { get; init; }
+-        public bool? IsAi { get; set; } // null until the badge pass has looked at the layout
++        public bool IsAi { get; init; }
+     }
+ 
+     List<ReportRow> _rows = [];
+@@ -92,7 +90,6 @@
+     string? _modifyName;
+     string? _deleteName;
+     bool _running;
+-    int _loadGeneration;
+ 
+     bool Busy => _running;
+     bool DeleteVisible { get => _deleteName != null; set { if (!value) _deleteName = null; } }
+@@ -102,42 +99,16 @@
+     void Reload()
+     {
+         _dbError = null;
+-        _loadGeneration++; // invalidates any badge pass still running, success or not
+         try
+         {
+-            _rows = Store.List().Select(r => new ReportRow { Name = r.Name, IsPredefined = r.IsPredefined }).ToList();
++            _rows = Store.ListSummaries()
++                .Select(r => new ReportRow { Name = r.Name, IsPredefined = r.IsPredefined, IsAi = r.IsAi })
++                .ToList();
+         }
+         catch (Exception ex)
+         {
+             _rows = [];
+             _dbError = ex.Message;
+-            return;
+-        }
+-        _ = FillBadgesAsync(_loadGeneration);
+-    }
+-
+-    // Names render immediately; the badge needs the layout, so it arrives afterwards (RPT-010).
+-    async Task FillBadgesAsync(int generation)
+-    {
+-        foreach (var row in _rows.ToList())
+-        {
+-            if (row.IsPredefined) continue;
+-            bool isAi = false;
+-            try
+-            {
+-                isAi = await Task.Run(() =>
+-                {
+-                    if (Store.Load(row.Name) is not { Length: > 0 } bytes) return false;
+-                    using var report = new XtraReport();
+-                    using var ms = new MemoryStream(bytes);
+-                    report.LoadLayoutFromXml(ms);
+-                    return ReportSpecTranslator.TryGetSpec(report) != null;
+-                });
+-            }
+-            catch { /* unreadable layout → no badge */ }
+-            if (generation != _loadGeneration) return; // a newer reload superseded this pass
+-            row.IsAi = isAi;
+-            await InvokeAsync(StateHasChanged);
+         }
+     }
+ 
+@@ -154,8 +125,6 @@
+         if (refresh) Reload();
+     }
+ 
+-    public void Dispose() => _loadGeneration++; // stop the badge pass once the page is gone
+-
+     void ConfirmDelete()
+     {
+         var name = _deleteName;
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Web/Components/Shared/AiRunPanel.razor b/XafAIReportDesigner/XafAIReportDesigner.Web/Components/Shared/AiRunPanel.razor
+index c61121e..b43c343 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Web/Components/Shared/AiRunPanel.razor
++++ b/XafAIReportDesigner/XafAIReportDesigner.Web/Components/Shared/AiRunPanel.razor
+@@ -90,6 +90,7 @@
+     TimeSpan _elapsed;
+     readonly List<string> _failures = [];
+     System.Threading.Timer? _timer;
++    CancellationTokenSource? _runCts;
+     DateTime _started;
+ 
+     async Task Run()
+@@ -99,15 +100,22 @@
+         _error = null; _failures.Clear(); _status = "Starting…"; _elapsed = TimeSpan.Zero;
+         await SetRunning(true);
+         _started = DateTime.UtcNow;
++        _runCts?.Dispose();
++        _runCts = new CancellationTokenSource();
++        var ct = _runCts.Token;
+         // Tick on the threadpool, mutate + render on the renderer's sync context.
+         _timer = new System.Threading.Timer(_ => { if (!_disposed) _ = InvokeAsync(() => { if (_disposed) return; _elapsed = DateTime.UtcNow - _started; StateHasChanged(); }); }, null, 1000, 1000);
+         try
+         {
+             var result = IsModify
+-                ? await Ai.ModifyAsync(ReportName!, Text, Ui.Model, Store, SetStatus)
+-                : await Ai.GenerateAsync(Text, Ui.Model, NewName.Trim(), Store, SetStatus);
++                ? await Ai.ModifyAsync(ReportName!, Text, Ui.Model, Store, SetStatus, ct)
++                : await Ai.GenerateAsync(Text, Ui.Model, NewName.Trim(), Store, SetStatus, ct);
+             if (result.Success) _result = result; else _error = result.Message;
+         }
++        catch (OperationCanceledException) when (_disposed)
++        {
++            // User navigated away — drop the result instead of persisting in the background.
++        }
+         catch (Exception ex)
+         {
+             _error = "Failed: " + ex.Message;
+@@ -115,6 +123,7 @@
+         finally
+         {
+             _timer?.Dispose(); _timer = null;
++            _runCts?.Dispose(); _runCts = null;
+             await SetRunning(false);
+         }
+     }
+@@ -145,5 +154,11 @@
+     }
+ 
+     bool _disposed;
+-    public void Dispose() { _disposed = true; _timer?.Dispose(); }
++    public void Dispose()
++    {
++        _disposed = true;
++        _runCts?.Cancel();
++        _runCts?.Dispose();
++        _timer?.Dispose();
++    }
+ }
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Web/Program.cs b/XafAIReportDesigner/XafAIReportDesigner.Web/Program.cs
+index 95386c9..435d21e 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Web/Program.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Web/Program.cs
+@@ -30,14 +30,19 @@ var xpoConnectionString = builder.Configuration["Database:XpoConnectionString"]
+ 
+ // Resolves the name-only connection in saved layouts at preview time.
+ DefaultConnectionStringProvider.AssignConnectionStrings(
+-    new Dictionary<string, string> { ["XafAIReportDesigner"] = xpoConnectionString });
++    new Dictionary<string, string> { [SchemaSqlDataSourceFactory.AppConnectionName] = xpoConnectionString });
+ builder.Services.AddScoped<DevExpress.DataAccess.Wizard.Services.IConnectionProviderService>(
+     _ => new AppConnectionProvider(connectionString));
+ builder.Services.AddScoped<DevExpress.DataAccess.Web.IConnectionProviderFactory, AppConnectionProviderFactory>();
+ 
+ builder.Services.AddSingleton(new ReflectionSchemaDiscoveryService(
+     typeof(XafAIReportDesigner.Module.Attributes.AIVisibleAttribute).Assembly));
+-var models = new AIModels(builder.Configuration["Anthropic:ApiKey"], builder.Configuration["OpenAI:ApiKey"], builder.Configuration["Mistral:ApiKey"], builder.Configuration["AI:GenerateModel"]);
++var models = new AIModels(
++    builder.Configuration["Anthropic:ApiKey"],
++    builder.Configuration["OpenAI:ApiKey"],
++    builder.Configuration["Mistral:ApiKey"],
++    builder.Configuration["AI:GenerateModel"],
++    builder.Configuration["Google:ApiKey"]);
+ builder.Services.AddSingleton(models);
+ builder.Services.AddSingleton(sp => new AIReportService(
+     sp.GetRequiredService<ReflectionSchemaDiscoveryService>(),
+@@ -47,8 +52,11 @@ builder.Services.AddScoped<UiState>(); // per-circuit: the model picked in the t
+ 
+ // "Fix Issues with AI" in the designer's error list (RPT-021). The user approves every change.
+ // It sends the error, field names and expressions, no rows.
+-builder.Services.AddScoped<IChatClient>(_ => models.CreateFixIssuesClient());
+-builder.Services.AddDevExpressAI(ai => ai.AddWebReportingAIIntegration(r => r.AddReportDesignTroubleshooter()));
++if (models.FixIssuesModel is { } fixIssuesModel)
++{
++    builder.Services.AddScoped<IChatClient>(_ => models.CreateChatClient(fixIssuesModel));
++    builder.Services.AddDevExpressAI(ai => ai.AddWebReportingAIIntegration(r => r.AddReportDesignTroubleshooter()));
++}
+ 
+ var app = builder.Build();
+ 
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Web/Services/AIReportService.cs b/XafAIReportDesigner/XafAIReportDesigner.Web/Services/AIReportService.cs
+index b29b65c..b9b7781 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Web/Services/AIReportService.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Web/Services/AIReportService.cs
+@@ -1,6 +1,4 @@
+-using DevExpress.DataAccess.ConnectionParameters;
+ using DevExpress.XtraReports.UI;
+-using Npgsql;
+ using XafAIReportDesigner.Module.Services;
+ 
+ namespace XafAIReportDesigner.Web.Services;
+@@ -13,11 +11,12 @@ public record AIReportResult(bool Success, string Message, IReadOnlyList<string>
+ public sealed class AIReportService(
+     ReflectionSchemaDiscoveryService schemaService, string connectionString, AIModels models)
+ {
+-    private const string AppConnectionName = "XafAIReportDesigner";
++    private const string AppConnectionName = SchemaSqlDataSourceFactory.AppConnectionName;
+ 
+     public async Task<AIReportResult> GenerateAsync(string prompt, string model, string reportName,
+-        ReportDataV2Store store, Action<string>? setStatus = null)
++        ReportDataV2Store store, Action<string>? setStatus = null, CancellationToken cancellationToken = default)
+     {
++        reportName = reportName.Trim();
+         // Create-only (RPT-011): a new report must not silently replace an existing one, and
+         // the name must survive as a designer URL. Checked before the LLM round-trip.
+         if (!ReportDataV2Store.IsValidName(reportName))
+@@ -25,13 +24,13 @@ public sealed class AIReportService(
+         if (store.Exists(reportName))
+             return new AIReportResult(false, $"A report named '{reportName}' already exists — pick another name or use Modify.", []);
+ 
+-        var schemaText = SchemaText();
++        var schemaText = SchemaSqlDataSourceFactory.BuildSchemaText(schemaService);
+         return await RunAsync(ReportSpecTranslator.BuildSystemPrompt(schemaText), prompt, prompt, model,
+-            report => Persist(store, report, reportName, insert: true), setStatus);
++            report => Persist(store, report, reportName, insert: true), setStatus, cancellationToken);
+     }
+ 
+     public async Task<AIReportResult> ModifyAsync(string reportName, string change, string model,
+-        ReportDataV2Store store, Action<string>? setStatus = null)
++        ReportDataV2Store store, Action<string>? setStatus = null, CancellationToken cancellationToken = default)
+     {
+         var layout = store.Load(reportName);
+         if (layout == null)
+@@ -45,7 +44,7 @@ public sealed class AIReportService(
+                 $"'{reportName}' has no embedded AI spec — only AI-generated reports can be modified this way.", []);
+ 
+         current.Extensions.TryGetValue(ReportSpecTranslator.PromptExtensionKey, out var originalPrompt);
+-        var schemaText = SchemaText();
++        var schemaText = SchemaSqlDataSourceFactory.BuildSchemaText(schemaService);
+ 
+         // Modify rebuilds from the spec. Manual designer edits are not in the spec (RPT-015):
+         // an edited report is left untouched and the result saved beside it. The overwrite
+@@ -56,31 +55,32 @@ public sealed class AIReportService(
+         var result = await RunAsync(ReportSpecTranslator.BuildModifySystemPrompt(schemaText, currentSpec), change,
+             (originalPrompt ?? "") + "\n[modified]: " + change, model, report =>
+             {
+-                if (!edited && store.SaveIfUnchanged(reportName, Serialize(report, reportName), layout))
++                var dataTypeName = SchemaSqlDataSourceFactory.ExtractDataTypeName(report, schemaService.Schema);
++                if (!edited && store.SaveIfUnchanged(reportName, Serialize(report, reportName), layout, dataTypeName))
+                     return reportName;
+                 var copy = NextFreeName(store, reportName, " (AI)");
+                 note = edited
+                     ? $"'{reportName}' has manual designer edits and was left untouched — the result is saved as '{copy}'."
+                     : $"'{reportName}' was saved by someone else while the AI was working and was left untouched — the result is saved as '{copy}'.";
+                 return Persist(store, report, copy, insert: true);
+-            }, setStatus);
++            }, setStatus, cancellationToken);
+         return note != null && result.Success ? result with { Message = note } : result;
+     }
+ 
+     private async Task<AIReportResult> RunAsync(string systemPrompt, string userPrompt, string promptToEmbed,
+-        string model, Func<XtraReport, string> persist, Action<string>? setStatus)
++        string model, Func<XtraReport, string> persist, Action<string>? setStatus, CancellationToken cancellationToken)
+     {
+-        var chatClient = models.CreateChatClient(model);
++        using var chatClient = models.CreateChatClient(model);
+ 
+-        var b = new NpgsqlConnectionStringBuilder(connectionString);
+         var result = await SpecPipeline.RollBestAsync(chatClient, schemaService.Schema,
+             systemPrompt, userPrompt, promptToEmbed, AppConnectionName,
+-            new PostgreSqlConnectionParameters(b.Host, b.Port, b.Database, b.Username, b.Password), setStatus);
++            SchemaSqlDataSourceFactory.BuildConnectionParameters(connectionString), setStatus, cancellationToken);
+ 
+         if (result.Report == null)
+             return new AIReportResult(false, $"{model} did not return a valid report spec after 3 attempts.", result.Issues ?? []);
+ 
+         using var report = result.Report; // only the serialized layout outlives this call
++        cancellationToken.ThrowIfCancellationRequested();
+         var savedAs = persist(report);
+ 
+         var issues = result.Issues ?? [];
+@@ -89,10 +89,11 @@ public sealed class AIReportService(
+             issues, savedAs, result.Omitted);
+     }
+ 
+-    private static string Persist(ReportDataV2Store store, XtraReport report, string name, bool insert)
++    private string Persist(ReportDataV2Store store, XtraReport report, string name, bool insert)
+     {
+         var bytes = Serialize(report, name);
+-        if (insert) store.Insert(name, bytes); else store.Save(name, bytes);
++        var dataTypeName = SchemaSqlDataSourceFactory.ExtractDataTypeName(report, schemaService.Schema);
++        if (insert) store.Insert(name, bytes, dataTypeName); else store.Save(name, bytes, dataTypeName);
+         return name;
+     }
+ 
+@@ -114,8 +115,4 @@ public sealed class AIReportService(
+         for (int i = 2; store.Exists(name); i++) name = $"{stem} {i}";
+         return name;
+     }
+-
+-    private string SchemaText() =>
+-        schemaService.GenerateDataSourceSchema() + "\n" +
+-        SchemaSqlDataSourceFactory.DescribeDataMembers(schemaService.Schema);
+ }
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Web/Services/AppConnectionProvider.cs b/XafAIReportDesigner/XafAIReportDesigner.Web/Services/AppConnectionProvider.cs
+index 9a3e3ab..329edf7 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Web/Services/AppConnectionProvider.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Web/Services/AppConnectionProvider.cs
+@@ -1,8 +1,7 @@
+-using DevExpress.DataAccess.ConnectionParameters;
+ using DevExpress.DataAccess.Sql;
+ using DevExpress.DataAccess.Web;
+ using DevExpress.DataAccess.Wizard.Services;
+-using Npgsql;
++using XafAIReportDesigner.Module.Services;
+ 
+ namespace XafAIReportDesigner.Web.Services;
+ 
+@@ -13,15 +12,14 @@ namespace XafAIReportDesigner.Web.Services;
+ /// </summary>
+ public sealed class AppConnectionProvider(string connectionString) : IConnectionProviderService
+ {
+-    public const string AppConnectionName = "XafAIReportDesigner";
++    public const string AppConnectionName = SchemaSqlDataSourceFactory.AppConnectionName;
+ 
+     public SqlDataConnection LoadConnection(string connectionName)
+     {
+         if (connectionName != AppConnectionName)
+             throw new KeyNotFoundException($"Connection '{connectionName}' not found.");
+-        var b = new NpgsqlConnectionStringBuilder(connectionString);
+         return new SqlDataConnection(connectionName,
+-            new PostgreSqlConnectionParameters(b.Host, b.Port, b.Database, b.Username, b.Password));
++            SchemaSqlDataSourceFactory.BuildConnectionParameters(connectionString));
+     }
+ }
+ 
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Web/Services/ReportDataV2Storage.cs b/XafAIReportDesigner/XafAIReportDesigner.Web/Services/ReportDataV2Storage.cs
+index 1e05469..76ad79d 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Web/Services/ReportDataV2Storage.cs
++++ b/XafAIReportDesigner/XafAIReportDesigner.Web/Services/ReportDataV2Storage.cs
+@@ -9,7 +9,7 @@ namespace XafAIReportDesigner.Web.Services;
+ /// Report storage for the Web Report Designer backed by the XAF ReportDataV2 table —
+ /// the same storage the WinForms designer uses, so both hosts see the same reports.
+ /// </summary>
+-public sealed class ReportDataV2Storage(ReportDataV2Store store) : ReportStorageWebExtension
++public sealed class ReportDataV2Storage(ReportDataV2Store store, ReflectionSchemaDiscoveryService schemaService) : ReportStorageWebExtension
+ {
+     public override bool CanSetData(string url) => true;
+ 
+@@ -28,17 +28,20 @@ public sealed class ReportDataV2Storage(ReportDataV2Store store) : ReportStorage
+ 
+     public override void SetData(XtraReport report, string url)
+     {
++        report.DisplayName = url;
+         using var stream = new MemoryStream();
+         report.SaveLayoutToXml(stream);
+-        store.Save(url, stream.ToArray());
++        store.Save(url, stream.ToArray(), SchemaSqlDataSourceFactory.ExtractDataTypeName(report, schemaService.Schema));
+     }
+ 
+     /// <summary>Designer "Save As": create-only, so it can never overwrite another report (RPT-010).</summary>
+     public override string SetNewData(XtraReport report, string defaultUrl)
+     {
++        defaultUrl = defaultUrl.Trim();
++        report.DisplayName = defaultUrl;
+         using var stream = new MemoryStream();
+         report.SaveLayoutToXml(stream);
+-        store.Insert(defaultUrl, stream.ToArray());
++        store.Insert(defaultUrl, stream.ToArray(), SchemaSqlDataSourceFactory.ExtractDataTypeName(report, schemaService.Schema));
+         return defaultUrl;
+     }
+ }
+diff --git a/XafAIReportDesigner/XafAIReportDesigner.Web/appsettings.json b/XafAIReportDesigner/XafAIReportDesigner.Web/appsettings.json
+index eaac9ac..b2f2632 100644
+--- a/XafAIReportDesigner/XafAIReportDesigner.Web/appsettings.json
++++ b/XafAIReportDesigner/XafAIReportDesigner.Web/appsettings.json
+@@ -18,6 +18,9 @@
+   "Mistral": {
+     "ApiKey": ""
+   },
++  "Google": {
++    "ApiKey": ""
++  },
+   "Database": {
+     "ConnectionString": "Host=localhost;Port=5432;Database=xafaireportdesigner;Username=xaf;Password=xaf123",
+     "XpoConnectionString": "XpoProvider=Postgres;Server=localhost;Port=5432;User ID=xaf;Password=xaf123;Database=xafaireportdesigner;Encoding=UNICODE"
+diff --git a/poc/dump-layout.cs b/poc/dump-layout.cs
+deleted file mode 100644
+index 2da2fdd..0000000
+--- a/poc/dump-layout.cs
++++ /dev/null
+@@ -1,41 +0,0 @@
+-#:package Microsoft.EntityFrameworkCore@10.0.16
+-#:package Npgsql.EntityFrameworkCore.PostgreSQL@10.0.4
+-#:property PublishAot=false
+-
+-using Microsoft.EntityFrameworkCore;
+-
+-var scratch = @"C:\Users\marti\AppData\Local\Temp\claude\C--projects-XafAIReportDesigner\77dafe7e-785d-4ecc-ae67-832a9096119f\scratchpad";
+-var cs = "Host=localhost;Port=5432;Database=xafaireportdesigner;Username=xaf;Password=xaf123";
+-
+-var options = new DbContextOptionsBuilder<ReportDbContext>().UseNpgsql(cs).Options;
+-using var db = new ReportDbContext(options);
+-foreach (var row in db.Reports.AsNoTracking().ToList())
+-{
+-    Console.WriteLine($"{row.ID}  {row.DisplayName}  bytes={row.Content?.Length ?? 0}");
+-    if (args.Contains(row.DisplayName) && row.Content != null)
+-    {
+-        var path = Path.Combine(scratch, $"layout-{row.DisplayName}.xml");
+-        File.WriteAllBytes(path, row.Content);
+-        Console.WriteLine($"  -> {path}");
+-    }
+-}
+-
+-public class ReportDbContext(DbContextOptions<ReportDbContext> options) : DbContext(options)
+-{
+-    public DbSet<ReportRow> Reports => Set<ReportRow>();
+-    protected override void OnModelCreating(ModelBuilder mb)
+-    {
+-        var e = mb.Entity<ReportRow>().ToTable("ReportDataV2");
+-        e.HasKey(r => r.ID);
+-        e.Property(r => r.ID).HasColumnName("ID");
+-        e.Property(r => r.DisplayName).HasColumnName("DisplayName");
+-        e.Property(r => r.Content).HasColumnName("Content");
+-    }
+-}
+-
+-public class ReportRow
+-{
+-    public Guid ID { get; set; }
+-    public string? DisplayName { get; set; }
+-    public byte[]? Content { get; set; }
+-}
+diff --git a/poc/dx-benchmark.cs b/poc/dx-benchmark.cs
+index b1dda34..ee7df32 100644
+--- a/poc/dx-benchmark.cs
++++ b/poc/dx-benchmark.cs
+@@ -7,9 +7,10 @@
+ #:property NoWarn=$(NoWarn);OPENAI001
+ 
+ // RPT-020: DevExpress prompt-to-report against our own pipeline. Same prompt, schema, database,
+-// model, chat client and temperature. Costs OpenAI, Anthropic or Mistral credit; needs the xaf-postgres container.
++// model, chat client and temperature. Costs OpenAI, Anthropic, Mistral or Google credit; needs the xaf-postgres container.
+ // A claude-* model needs Anthropic:ApiKey in the settings file below (poc/set-api-key.ps1 adds it),
+-// a mistral-* model Mistral:ApiKey (poc/set-api-key.ps1 Mistral); it runs on the chat client of the apps.
++// a mistral-* model Mistral:ApiKey (poc/set-api-key.ps1 Mistral), a gemini-* model Google:ApiKey (poc/set-api-key.ps1 Google);
++// Mistral and Google run on the chat client of the apps.
+ // Run:  dotnet run poc/dx-benchmark.cs -- <model> <ours|dx> <invoice|customers> <runs> <output folder>
+ // Check the saved reports of a folder again, without a model:  dotnet run poc/dx-benchmark.cs -- recheck <folder>
+ 
+@@ -48,8 +49,12 @@ Expected expected;
+ var prompt = scenario == "invoice" ? InvoicePrompt : CustomersPrompt;
+ 
+ var config = JsonDocument.Parse(File.ReadAllText(
+-    @"C:\Projects\XafAIReportDesigner\XafAIReportDesigner\XafAIReportDesigner.ReportDesigner\appsettings.Development.json"));
+-var apiKey = config.RootElement.GetProperty(model.StartsWith("claude-") ? "Anthropic" : model.StartsWith("mistral-") ? "Mistral" : "OpenAI").GetProperty("ApiKey").GetString()!;
++    "XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/appsettings.Development.json"));
++var providerName = model.StartsWith("claude-") ? "Anthropic"
++    : model.StartsWith("mistral-") ? "Mistral"
++    : model.StartsWith("gemini-") ? "Google"
++    : "OpenAI";
++var apiKey = recheck ? "" : config.RootElement.GetProperty(providerName).GetProperty("ApiKey").GetString()!;
+ var parameters = new PostgreSqlConnectionParameters("localhost", 5432, "xafaireportdesigner", "xaf", "xaf123");
+ var schemaService = new ReflectionSchemaDiscoveryService(
+     typeof(XafAIReportDesigner.Module.Attributes.AIVisibleAttribute).Assembly);
+@@ -93,6 +98,8 @@ for (int run = 1; run <= runs; run++)
+         ? new Anthropic.AnthropicClient { ApiKey = apiKey }.AsIChatClient(model, 32000)
+         : model.StartsWith("mistral-")
+             ? new AIModels(null, null, apiKey, model).CreateChatClient(model)
++        : model.StartsWith("gemini-")
++            ? new AIModels(null, null, null, model, apiKey).CreateChatClient(model)
+         : model.StartsWith("gpt-6")
+             ? new OpenAI.Responses.ResponsesClient(apiKey).AsIChatClient(model)
+             : new OpenAI.Chat.ChatClient(model, apiKey).AsIChatClient();
+diff --git a/poc/generate-poc.cs b/poc/generate-poc.cs
+index 860da88..d9646f2 100644
+--- a/poc/generate-poc.cs
++++ b/poc/generate-poc.cs
+@@ -21,15 +21,14 @@ var connString = "Host=localhost;Port=5432;Database=xafaireportdesigner;Username
+ var reportName = Environment.GetEnvironmentVariable("REPORT_NAME") ?? "PoC-Invoice";
+ 
+ var config = JsonDocument.Parse(File.ReadAllText(
+-    @"C:\projects\XafAIReportDesigner\XafAIReportDesigner\XafAIReportDesigner.ReportDesigner\appsettings.Development.json"));
+-string? Key(string provider) => config.RootElement.TryGetProperty(provider, out var p) ? p.GetProperty("ApiKey").GetString() : null;
+-var models = new AIModels(Key("Anthropic"), Key("OpenAI"), Key("Mistral"), Environment.GetEnvironmentVariable("MODEL_OVERRIDE"));
++    "XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/appsettings.Development.json"));
++string? Key(string provider) => config.RootElement.TryGetProperty(provider, out var p) && p.TryGetProperty("ApiKey", out var k) ? k.GetString() : null;
++var models = new AIModels(Key("Anthropic"), Key("OpenAI"), Key("Mistral"), Environment.GetEnvironmentVariable("MODEL_OVERRIDE"), Key("Google"));
+ var model = models.Default;
+ 
+ var schemaService = new ReflectionSchemaDiscoveryService(
+     typeof(XafAIReportDesigner.Module.Attributes.AIVisibleAttribute).Assembly);
+-var schemaText = schemaService.GenerateDataSourceSchema() + "\n" +
+-    SchemaSqlDataSourceFactory.DescribeDataMembers(schemaService.Schema);
++var schemaText = SchemaSqlDataSourceFactory.BuildSchemaText(schemaService);
+ 
+ var userPrompt =
+     "Create an invoice report. One invoice per page. " +
+@@ -38,7 +37,7 @@ var userPrompt =
+     "At the bottom of each invoice: subtotal, 21% VAT, and grand total.";
+ 
+ var stopwatch = Stopwatch.StartNew();
+-var chatClient = models.CreateChatClient(model);
++using var chatClient = models.CreateChatClient(model);
+ 
+ Console.WriteLine($"[1] Model: {model} (via LLMTornado). Requesting spec…");
+ var systemPrompt = ReportSpecTranslator.BuildSystemPrompt(schemaText);
+diff --git a/poc/prompt-check.cs b/poc/prompt-check.cs
+index 8e07b66..ecee93a 100644
+--- a/poc/prompt-check.cs
++++ b/poc/prompt-check.cs
+@@ -11,9 +11,9 @@ using XafAIReportDesigner.Module.Services;
+ var service = new ReflectionSchemaDiscoveryService(typeof(XafAIReportDesigner.Module.Attributes.AIVisibleAttribute).Assembly);
+ var system = ReportSpecTranslator.BuildSystemPrompt(service.GenerateDataSourceSchema() + "\n" + SchemaSqlDataSourceFactory.DescribeDataMembers(service.Schema));
+ var config = JsonDocument.Parse(File.ReadAllText("XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/appsettings.Development.json")).RootElement;
+-string? Key(string provider) => config.TryGetProperty(provider, out var p) ? p.GetProperty("ApiKey").GetString() : null;
+-var models = new AIModels(Key("Anthropic"), Key("OpenAI"), Key("Mistral"), args.Length > 1 ? args[1] : null);
+-var client = models.CreateChatClient(models.Default);
++string? Key(string provider) => config.TryGetProperty(provider, out var p) && p.TryGetProperty("ApiKey", out var k) ? k.GetString() : null;
++var models = new AIModels(Key("Anthropic"), Key("OpenAI"), Key("Mistral"), args.Length > 1 ? args[1] : null, Key("Google"));
++using var client = models.CreateChatClient(models.Default);
+ var parameters = new PostgreSqlConnectionParameters("localhost", 5432, "xafaireportdesigner", "xaf", "xaf123");
+ (string Prompt, string Owner)[] cases =
+ [
+diff --git a/poc/set-api-key.ps1 b/poc/set-api-key.ps1
+index 0bff1f8..53118e1 100644
+--- a/poc/set-api-key.ps1
++++ b/poc/set-api-key.ps1
+@@ -1,18 +1,23 @@
+-# Asks for an API key and stores it as Anthropic:ApiKey or Mistral:ApiKey in the git-ignored
+-# appsettings.Development.json of both hosts. A host without that file is skipped.
+-param([ValidateSet('Anthropic', 'Mistral')] [string]$Provider = 'Anthropic')
++# Asks for an API key and stores it as Anthropic:ApiKey, OpenAI:ApiKey, Mistral:ApiKey or Google:ApiKey
++# in the git-ignored appsettings.Development.json of both hosts. A host without that file is skipped.
++param([ValidateSet('Anthropic', 'OpenAI', 'Mistral', 'Google')] [string]$Provider = 'Anthropic')
+ $files = 'ReportDesigner', 'Web' | ForEach-Object { Join-Path $PSScriptRoot "..\XafAIReportDesigner\XafAIReportDesigner.$_\appsettings.Development.json" } |
+     Where-Object { Test-Path $_ } | ForEach-Object { (Resolve-Path $_).Path }
+ if (-not $files) { Write-Host 'No appsettings.Development.json found. Create it first, see README.md.'; exit 1 }
+ $secure = Read-Host "$Provider API key (input is hidden)" -AsSecureString
+ $key = (New-Object Net.NetworkCredential('', $secure)).Password.Trim()
+-$format = if ($Provider -eq 'Anthropic') { '^sk-ant-[A-Za-z0-9_-]+$' } else { '^[A-Za-z0-9_-]{20,}$' }
++$format = switch ($Provider) {
++    'Anthropic' { '^sk-ant-[A-Za-z0-9_-]+$' }
++    'OpenAI'    { '^sk-[A-Za-z0-9_-]{20,}$' }
++    'Google'    { '^[A-Za-z0-9_.-]{20,}$' }
++    default     { '^[A-Za-z0-9_-]{20,}$' }
++}
+ if ($key -notmatch $format) { Write-Host "That does not look like a key of $Provider. Nothing changed."; exit 1 }
+ 
+ $pattern = '("' + $Provider + '"\s*:\s*\{\s*"ApiKey"\s*:\s*")[^"]*(")'
+ foreach ($file in $files) {
+     $text = [IO.File]::ReadAllText($file)
+-    if ($text -match $pattern) { $text = [regex]::Replace($text, $pattern, ('${1}' + $key + '${2}')) }
++    if ($text -match $pattern) { $text = [regex]::Replace($text, $pattern, { param($m) $m.Groups[1].Value + $key + $m.Groups[2].Value }) }
+     else { $text = ([regex]'\{').Replace($text, "{`r`n  `"$Provider`": {`r`n    `"ApiKey`": `"$key`"`r`n  },", 1) }
+ 
+     if (($text | ConvertFrom-Json).$Provider.ApiKey -ne $key) { Write-Host "The result would not be valid. Not changed: $file"; continue }
+diff --git a/poc/store-check.cs b/poc/store-check.cs
+index c3d8cdf..13ac466 100644
+--- a/poc/store-check.cs
++++ b/poc/store-check.cs
+@@ -24,6 +24,10 @@ try
+     Assert(store.Load(name)!.SequenceEqual(v2), "…and the row is untouched");
+ 
+     Assert(store.List().Any(r => r.Name == name && !r.IsPredefined), "List reports the row as not predefined");
++    Assert(store.ListSummaries().Any(r => r.Name == name && !r.IsPredefined && !r.IsAi), "ListSummaries reports a plain layout as not AI");
++    byte[] aiBytes = System.Text.Encoding.UTF8.GetBytes($"<XtraReportsLayoutSerializer><Extensions><Item1 Key=\"{ReportSpecTranslator.SpecExtensionKey}\" Value=\"{{}}\" /></Extensions></XtraReportsLayoutSerializer>");
++    Assert(store.SaveIfUnchanged(name, aiBytes, expected: v2, dataTypeName: "Example.Type"), "SaveIfUnchanged accepts DataTypeName and writes AI layout");
++    Assert(store.ListSummaries().Any(r => r.Name == name && !r.IsPredefined && r.IsAi), "ListSummaries detects AI spec without deserializing layout");
+     Assert(store.Delete(name), "Delete removes it");
+     Assert(!store.Exists(name), "…and it is gone");
+     Assert(!store.Delete(name), "Delete of a missing row returns false");
+diff --git a/poc/tornado-probe.cs b/poc/tornado-probe.cs
+index f522f26..652df11 100644
+--- a/poc/tornado-probe.cs
++++ b/poc/tornado-probe.cs
+@@ -1,22 +1,18 @@
+-#:package LlmTornado@*
+-#:package LlmTornado.Microsoft.Extensions.AI@*
++#:project ../XafAIReportDesigner/XafAIReportDesigner.Module/XafAIReportDesigner.Module.csproj
+ #:property PublishAot=false
+ 
++// Quick connectivity probe through AIModels (Anthropic, OpenAI, Mistral, or Google).
++// Run from the repo root:  dotnet run poc/tornado-probe.cs -- [model]
+ using System.Text.Json;
+-using LlmTornado;
+-using LlmTornado.Code;
+-using LlmTornado.Microsoft.Extensions.AI;
+ using Microsoft.Extensions.AI;
++using XafAIReportDesigner.Module.Services;
+ 
+ var config = JsonDocument.Parse(File.ReadAllText(
+-    @"C:\projects\XafAIReportDesigner\XafAIReportDesigner\XafAIReportDesigner.ReportDesigner\appsettings.Development.json"));
+-var apiKey = config.RootElement.GetProperty("OpenAI").GetProperty("ApiKey").GetString()!;
++    "XafAIReportDesigner/XafAIReportDesigner.ReportDesigner/appsettings.Development.json")).RootElement;
++string? Key(string provider) => config.TryGetProperty(provider, out var p) && p.TryGetProperty("ApiKey", out var k) ? k.GetString() : null;
++var requested = args.Length > 0 ? args[0] : (config.TryGetProperty("AI", out var ai) && ai.TryGetProperty("GenerateModel", out var m) ? m.GetString() : null);
++var models = new AIModels(Key("Anthropic"), Key("OpenAI"), Key("Mistral"), requested, Key("Google"));
+ 
+-var api = new TornadoApi(new List<ProviderAuthentication>
+-{
+-    new ProviderAuthentication(LLmProviders.OpenAi, apiKey),
+-});
+-
+-IChatClient client = api.AsChatClient("gpt-5.4-mini");
++using IChatClient client = models.CreateChatClient(models.Default);
+ var response = await client.GetResponseAsync("Reply with exactly: TORNADO-OK");
+-Console.WriteLine($"probe response: {response.Text}");
++Console.WriteLine($"[{models.Default}] probe response: {response.Text}");
+diff --git a/poc/translator-check.cs b/poc/translator-check.cs
+index 0da3c11..563f0ce 100644
+--- a/poc/translator-check.cs
++++ b/poc/translator-check.cs
+@@ -284,13 +284,63 @@ void Fails(ReportSpec s, string message)
+     Assert(false, $"fails the roll: {message}", []);
+ }
+ 
+-// AIModels (RPT-031): a model is offered when its provider has a key, and a missing key is named.
++// AIModels (RPT-031 + Google): a model is offered when its provider has a key, and a missing key is named.
+ Assert(new AIModels("k", null, "k", null).Available is [ "claude-opus-5-5", .., "mistral-5-flash" ] both && !both.Any(m => m.StartsWith("gpt-")),
+     "models are offered for the keys that are set", []);
+ Assert(new AIModels(null, null, "k", "mistral-5-flash").Available is ["mistral-5-flash"], "Mistral works as the only provider", []);
+ try { new AIModels("k", "k", null, "mistral-5-flash"); Assert(false, "a Mistral default without its key is refused", []); }
+ catch (InvalidOperationException ex) { Assert(ex.Message.Contains("Mistral:ApiKey"), "a missing Mistral key is named", [ex.Message]); }
+ 
++var googleOnly = new AIModels(null, null, null, "gemini-helium", "k");
++Assert(googleOnly.Available is ["gemini-helium"], "Google works as the only provider", googleOnly.Available);
++Assert(googleOnly.FixIssuesModel == null
++    && new AIModels("k", null, null, "gemini-helium", "k").FixIssuesModel == "claude-opus-5-5"
++    && new AIModels(null, "k", null, "gemini-helium", "k").FixIssuesModel == "gpt-5.4-mini"
++    && new AIModels("k", "k", "k", "mistral-5-flash").FixIssuesModel == "mistral-5-flash",
++    "Fix Issues never runs on Gemini, stays on a Mistral default, and is off without a model that can do it", []);
++try { new AIModels("k", "k", "k", "gemini-helium", null); Assert(false, "a Google default without its key is refused", []); }
++catch (InvalidOperationException ex) { Assert(ex.Message.Contains("Google:ApiKey"), "a missing Google key is named", [ex.Message]); }
++
++// Schema hygiene: ReportsTo is marked [AIVisible(false)] so it must not appear in schema text.
++Assert(!schemaService.GenerateDataSourceSchema().Contains("ReportsToId"),
++    "self-referencing [AIVisible(false)] Employee.ReportsTo is excluded from schema text", []);
++
++// ExtractDataTypeName maps root DataMember back to the entity's CLR type.
++Assert(SchemaSqlDataSourceFactory.ExtractDataTypeName(report, schema) == typeof(XafAIReportDesigner.Module.BusinessObjects.Invoice).FullName,
++    "ExtractDataTypeName resolves Invoices to Invoice CLR type", [SchemaSqlDataSourceFactory.ExtractDataTypeName(report, schema)]);
++
++// Multi-FK disambiguation: two FKs from the same owner table to the same target table get distinct relation names and FK columns.
++var multiSchema = new SchemaInfo
++{
++    Entities =
++    [
++        new EntityInfo
++        {
++            Name = "Person", TableName = "People",
++            Properties = [new EntityPropertyInfo { Name = "Name", ColumnName = "Name", ClrType = typeof(string) }],
++        },
++        new EntityInfo
++        {
++            Name = "Ticket", TableName = "Tickets",
++            Properties = [new EntityPropertyInfo { Name = "Title", ColumnName = "Title", ClrType = typeof(string) }],
++            Relationships =
++            [
++                new RelationshipInfo { PropertyName = "Creator", TargetEntity = "Person", IsCollection = false },
++                new RelationshipInfo { PropertyName = "Assignee", TargetEntity = "Person", IsCollection = false },
++            ],
++        },
++    ],
++};
++var multiRels = SchemaSqlDataSourceFactory.BuildRelationMap(multiSchema);
++Assert(multiRels.TryGetValue(("Tickets", "TicketsCreator"), out var t1) && t1 == "People"
++    && multiRels.TryGetValue(("Tickets", "TicketsAssignee"), out var t2) && t2 == "People"
++    && multiRels.TryGetValue(("People", "PeopleTicketsCreator"), out var t3) && t3 == "Tickets"
++    && multiRels.TryGetValue(("People", "PeopleTicketsAssignee"), out var t4) && t4 == "Tickets",
++    "multiple FKs between the same two tables get disambiguated relation names", multiRels.Keys.Select(k => $"{k.Master}.{k.RelationName}"));
++Assert(SchemaSqlDataSourceFactory.KeyColumnForRelation(multiSchema, "Tickets", "TicketsCreator") == "CreatorId"
++    && SchemaSqlDataSourceFactory.KeyColumnForRelation(multiSchema, "Tickets", "TicketsAssignee") == "AssigneeId",
++    "KeyColumnForRelation resolves each disambiguated relation to its own FK column", []);
++
+ Console.WriteLine("translator-check: all assertions passed");
+ return 0;
+ 

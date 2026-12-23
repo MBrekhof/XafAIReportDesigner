@@ -3,7 +3,7 @@
 AI-powered report designer on DevExpress XtraReports 26.2, in two hosts — a **WinForms
 desktop designer** and a **Blazor web designer** — sharing one engine. Reports are generated
 and modified from natural-language prompts against a Northwind-style PostgreSQL data model
-through an **own AI pipeline** (Claude by default, OpenAI and Mistral models too, via LLMTornado; 4 to 8 seconds
+through an **own AI pipeline** (Claude by default, OpenAI, Mistral and Google models too, via LLMTornado; 4 to 8 seconds
 per report with the default model) that handles master-detail correctly. DevExpress's own report
 generation was measured again on 26.2: slower, far more tokens, and a correct invoice report
 only with Claude Opus 5.5 and a workaround (`DOCS/RPT-020-benchmark.md`). One DevExpress AI feature is in use:
@@ -22,7 +22,7 @@ only with Claude Opus 5.5 and a workaround (`DOCS/RPT-020-benchmark.md`). One De
 - **Own AI pipeline** (Database → AI → *Generate from Prompt*, with a model dropdown) — the LLM
   fills a small report-spec JSON; the deterministic `ReportSpecTranslator` builds the XtraReport.
   With the default model, claude-opus-5-5, a report takes about 4 to 8 seconds; DevExpress's pipeline
-  needs minutes. `SpecPipeline` takes any `IChatClient`; the apps offer Anthropic, OpenAI and Mistral
+  needs minutes. `SpecPipeline` takes any `IChatClient`; the apps offer Anthropic, OpenAI, Mistral and Google
   models (`AIModels`), see *Which model*. Includes:
   - `ReflectionSchemaDiscoveryService` — discovers `[AIVisible]`/`[AIDescription]` entities and
     emits the schema text (tables, columns, enums, FK graph) for the spec prompt;
@@ -63,7 +63,8 @@ only with Claude Opus 5.5 and a workaround (`DOCS/RPT-020-benchmark.md`). One De
   misspelled field, and you approve each change. It sends error texts, field names and
   expressions, no rows. When the default model (`AI:GenerateModel`) is a Mistral model, it runs on that
   model. Otherwise, without an Anthropic key, it runs on gpt-5.4-mini: it calls tools, which
-  gpt-6 models refuse on the Chat Completions API at their default settings. An applied fix counts as a hand edit for Modify via AI.
+  gpt-6 models refuse on the Chat Completions API at their default settings. Without either key it is
+  switched off: it does not work on Gemini. An applied fix counts as a hand edit for Modify via AI.
 - Full DevExpress Report Designer ribbon UI (WinForms).
 - **Web designer** — the same pipeline + the browser Report Designer (`DxReportDesigner`).
   The home page (DevExpress Blazor) lists every report with search, an `AI` badge for
@@ -84,6 +85,7 @@ with totals, 8 runs each (does the total that was asked for stand at the right l
 | --- | --- | --- | --- | --- |
 | claude-opus-5-5 (default) | 20 of 20 | 48 of 48 | 4-8 | $0.03-0.04 |
 | gpt-6-luna | 20 of 20 | 48 of 48 | 3-7 | under $0.01 |
+| gemini-helium | 20 of 20 | 48 of 48 | 5-15 | $0.02-0.03 |
 | mistral-5-flash | 20 of 20 | 48 of 48 | 4-18 | about $0.002 |
 | mistral-5-nano | 20 of 20 | 48 of 48 | 3-18 | about $0.001 |
 | mistral-large-4 | 20 of 20 | 48 of 48 | 8-50 | under $0.01 |
@@ -103,13 +105,19 @@ repaired a misspelled field in 10 of 10 runs. For a misspelled relation it only 
 it takes longer: usually 9 to 36 seconds and once 89, against 12 to 15 on Claude. On Mistral it was tested in
 the web app only.
 
+**Google:** with a Google key, both apps offer gemini-helium. *Modify* made the change and left the rest alone
+in 40 of 40 runs. gemini-3.5-flash-lite is faster and cheaper, but more than half of its cross tabs failed.
+gemini-3.8-flash and gemini-4-neon were right too, but slower. gemini-2.5-flash and gemini-2.5-pro were retired on
+2026-12-01. *Fix Issues with AI* does not work on Gemini through LLMTornado, so with only a Google key it is off.
+Google's pages promise no processing in the EU for this API.
+
 ## Prerequisites
 
 - .NET 10.0 SDK
 - PostgreSQL (a `postgres:17` container works; seed with `seed-postgres.sql`)
 - Anthropic API key (default model `claude-opus-5-5`, about $0.04 per report). OpenAI works too:
   set its key and, when it is the only one, `AI:GenerateModel` to for example `gpt-6-luna`. So does
-  Mistral, with `mistral-5-flash`. The Model dropdown shows the models of every provider that has a key.
+  Mistral, with `mistral-5-flash`, and Google, with `gemini-helium`. The Model dropdown shows the models of every provider that has a key.
 - DevExpress 26.2 license
 
 ## Quick Start
@@ -138,6 +146,9 @@ the web app only.
      "Mistral": {
        "ApiKey": ""
      },
+     "Google": {
+       "ApiKey": ""
+     },
      "Database": {
        "ConnectionString": "Host=localhost;Port=5432;Database=xafaireportdesigner;Username=xaf;Password=xaf123",
        "XpoConnectionString": "XpoProvider=Postgres;Server=localhost;Port=5432;User ID=xaf;Password=xaf123;Database=xafaireportdesigner;Encoding=UNICODE"
@@ -147,7 +158,7 @@ the web app only.
    The web host reads the same file shape from
    `XafAIReportDesigner/XafAIReportDesigner.Web/appsettings.Development.json`.
    `poc/set-api-key.ps1` asks for the Anthropic key and writes it to both files; `poc/set-api-key.ps1 Mistral`
-   does the same for a Mistral key.
+   does the same for a Mistral key, and so do `OpenAI` and `Google`.
 3. Build and run:
    ```bash
    dotnet build XafAIReportDesigner.slnx
@@ -188,7 +199,7 @@ the web app only.
   pick"). Both work on the report's main table only, and an enum shows its number in the pick
   list. The database applies them to that table; related tables are still loaded whole.
 - Check the totals of a new report: a model can put a total at the wrong level (per order
-  instead of per invoice; gpt-5.4-mini in 1 of 48 test runs, claude-opus-5-5 and the Mistral models in 0 of 48), and not
+  instead of per invoice; gpt-5.4-mini in 1 of 48 test runs, claude-opus-5-5, gemini-helium and the Mistral models in 0 of 48), and not
   every such case gives a warning.
 - Reports saved before RPT-021 hold no result schema, so the designer's error list shows errors
   on correct fields. Generate or modify the report again before using *Fix Issues with AI*.
@@ -198,7 +209,7 @@ the web app only.
   System.Drawing fonts; Linux containers need the DevExpress Skia swap). Modify via AI is
   offered on the home page only, not inside the designer (unsaved designer edits would be
   invisible to it); a running LLM call cannot be cancelled (the LlmTornado adapter ignores the
-  token).
+  token), but leaving the page drops its result instead of saving it.
 - A plain list ("one row per customer") is one table; more than about 8 columns gets cramped.
 
 ## Tech Stack
@@ -207,7 +218,7 @@ the web app only.
 - DevExpress XtraReports 26.2.3 (+ `DevExpress.Blazor` and `DevExpress.Blazor.Reporting.JSBasedControls` on the web)
 - EF Core 10.0.16 (entity model) + PostgreSQL (Npgsql 10; report storage is raw Npgsql)
 - LLMTornado + Microsoft.Extensions.AI — the pipeline talks to the model through `IChatClient`;
-  `AIModels` sets up Anthropic, OpenAI and Mistral
+  `AIModels` sets up Anthropic, OpenAI, Mistral and Google
 
 ## License
 

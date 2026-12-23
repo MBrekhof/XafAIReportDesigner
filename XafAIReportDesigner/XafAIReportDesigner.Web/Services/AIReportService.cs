@@ -1,6 +1,4 @@
-using DevExpress.DataAccess.ConnectionParameters;
 using DevExpress.XtraReports.UI;
-using Npgsql;
 using XafAIReportDesigner.Module.Services;
 
 namespace XafAIReportDesigner.Web.Services;
@@ -13,11 +11,12 @@ public record AIReportResult(bool Success, string Message, IReadOnlyList<string>
 public sealed class AIReportService(
     ReflectionSchemaDiscoveryService schemaService, string connectionString, AIModels models)
 {
-    private const string AppConnectionName = "XafAIReportDesigner";
+    private const string AppConnectionName = SchemaSqlDataSourceFactory.AppConnectionName;
 
     public async Task<AIReportResult> GenerateAsync(string prompt, string model, string reportName,
-        ReportDataV2Store store, Action<string>? setStatus = null)
+        ReportDataV2Store store, Action<string>? setStatus = null, CancellationToken cancellationToken = default)
     {
+        reportName = reportName.Trim();
         // Create-only (RPT-011): a new report must not silently replace an existing one, and
         // the name must survive as a designer URL. Checked before the LLM round-trip.
         if (!ReportDataV2Store.IsValidName(reportName))
@@ -25,13 +24,13 @@ public sealed class AIReportService(
         if (store.Exists(reportName))
             return new AIReportResult(false, $"A report named '{reportName}' already exists — pick another name or use Modify.", []);
 
-        var schemaText = SchemaText();
+        var schemaText = SchemaSqlDataSourceFactory.BuildSchemaText(schemaService);
         return await RunAsync(ReportSpecTranslator.BuildSystemPrompt(schemaText), prompt, prompt, model,
-            report => Persist(store, report, reportName, insert: true), setStatus);
+            report => Persist(store, report, reportName, insert: true), setStatus, cancellationToken);
     }
 
     public async Task<AIReportResult> ModifyAsync(string reportName, string change, string model,
-        ReportDataV2Store store, Action<string>? setStatus = null)
+        ReportDataV2Store store, Action<string>? setStatus = null, CancellationToken cancellationToken = default)
     {
         var layout = store.Load(reportName);
         if (layout == null)
@@ -45,7 +44,7 @@ public sealed class AIReportService(
                 $"'{reportName}' has no embedded AI spec — only AI-generated reports can be modified this way.", []);
 
         current.Extensions.TryGetValue(ReportSpecTranslator.PromptExtensionKey, out var originalPrompt);
-        var schemaText = SchemaText();
+        var schemaText = SchemaSqlDataSourceFactory.BuildSchemaText(schemaService);
 
         // Modify rebuilds from the spec. Manual designer edits are not in the spec (RPT-015):
         // an edited report is left untouched and the result saved beside it. The overwrite
@@ -56,31 +55,32 @@ public sealed class AIReportService(
         var result = await RunAsync(ReportSpecTranslator.BuildModifySystemPrompt(schemaText, currentSpec), change,
             (originalPrompt ?? "") + "\n[modified]: " + change, model, report =>
             {
-                if (!edited && store.SaveIfUnchanged(reportName, Serialize(report, reportName), layout))
+                var dataTypeName = SchemaSqlDataSourceFactory.ExtractDataTypeName(report, schemaService.Schema);
+                if (!edited && store.SaveIfUnchanged(reportName, Serialize(report, reportName), layout, dataTypeName))
                     return reportName;
                 var copy = NextFreeName(store, reportName, " (AI)");
                 note = edited
                     ? $"'{reportName}' has manual designer edits and was left untouched — the result is saved as '{copy}'."
                     : $"'{reportName}' was saved by someone else while the AI was working and was left untouched — the result is saved as '{copy}'.";
                 return Persist(store, report, copy, insert: true);
-            }, setStatus);
+            }, setStatus, cancellationToken);
         return note != null && result.Success ? result with { Message = note } : result;
     }
 
     private async Task<AIReportResult> RunAsync(string systemPrompt, string userPrompt, string promptToEmbed,
-        string model, Func<XtraReport, string> persist, Action<string>? setStatus)
+        string model, Func<XtraReport, string> persist, Action<string>? setStatus, CancellationToken cancellationToken)
     {
-        var chatClient = models.CreateChatClient(model);
+        using var chatClient = models.CreateChatClient(model);
 
-        var b = new NpgsqlConnectionStringBuilder(connectionString);
         var result = await SpecPipeline.RollBestAsync(chatClient, schemaService.Schema,
             systemPrompt, userPrompt, promptToEmbed, AppConnectionName,
-            new PostgreSqlConnectionParameters(b.Host, b.Port, b.Database, b.Username, b.Password), setStatus);
+            SchemaSqlDataSourceFactory.BuildConnectionParameters(connectionString), setStatus, cancellationToken);
 
         if (result.Report == null)
             return new AIReportResult(false, $"{model} did not return a valid report spec after 3 attempts.", result.Issues ?? []);
 
         using var report = result.Report; // only the serialized layout outlives this call
+        cancellationToken.ThrowIfCancellationRequested();
         var savedAs = persist(report);
 
         var issues = result.Issues ?? [];
@@ -89,10 +89,11 @@ public sealed class AIReportService(
             issues, savedAs, result.Omitted);
     }
 
-    private static string Persist(ReportDataV2Store store, XtraReport report, string name, bool insert)
+    private string Persist(ReportDataV2Store store, XtraReport report, string name, bool insert)
     {
         var bytes = Serialize(report, name);
-        if (insert) store.Insert(name, bytes); else store.Save(name, bytes);
+        var dataTypeName = SchemaSqlDataSourceFactory.ExtractDataTypeName(report, schemaService.Schema);
+        if (insert) store.Insert(name, bytes, dataTypeName); else store.Save(name, bytes, dataTypeName);
         return name;
     }
 
@@ -114,8 +115,4 @@ public sealed class AIReportService(
         for (int i = 2; store.Exists(name); i++) name = $"{stem} {i}";
         return name;
     }
-
-    private string SchemaText() =>
-        schemaService.GenerateDataSourceSchema() + "\n" +
-        SchemaSqlDataSourceFactory.DescribeDataMembers(schemaService.Schema);
 }

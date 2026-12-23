@@ -173,7 +173,7 @@ namespace XafAIReportDesigner.Module.Services
                         var used = tables.Values.Any(t => t.ActualName == target);
                         tables[next] = used ? query.AddTable(target, "t" + tables.Count) : query.AddTable(target);
                         query.AddRelation(tables[done], tables[next], joinType,
-                            new RelationColumnInfo(SchemaSqlDataSourceFactory.KeyColumn(schema, entity, target), "ID"));
+                            new RelationColumnInfo(SchemaSqlDataSourceFactory.KeyColumnForRelation(schema, entity, relation), "ID"));
                     }
                     (entity, done) = (target, next);
                 }

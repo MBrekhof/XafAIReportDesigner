@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Text.RegularExpressions;
 using DevExpress.Data.Filtering;
 using DevExpress.DataAccess.Sql;
+using DevExpress.Drawing;
 using DevExpress.XtraCharts;
 using DevExpress.XtraPrinting;
 using DevExpress.XtraReports.UI;
@@ -34,7 +35,7 @@ namespace XafAIReportDesigner.Module.Services
                     numbersAsText: false, schema, spec.MasterView, listEntities);
 
                 // Not the report's own title once more.
-                var title = new XRLabel { Text = crossTab.Title == spec.Title ? "" : crossTab.Title, WidthF = pageWidth, HeightF = 22, TopF = 10, Font = new Font("Segoe UI", 11, FontStyle.Bold) };
+                var title = new XRLabel { Text = crossTab.Title == spec.Title ? "" : crossTab.Title, WidthF = pageWidth, HeightF = 22, TopF = 10, Font = new DXFont("Segoe UI", 11, DXFontStyle.Bold) };
                 var control = new XRCrossTab { TopF = 34, DataSource = dataSource, DataMember = ViewQuery.Attach(dataSource, query, spec.MasterView, perMaster) };
                 foreach (var ((column, _), period) in splits.Zip(periods))
                 {
@@ -119,7 +120,7 @@ namespace XafAIReportDesigner.Module.Services
                     cell.TextFormatString = Pattern(cell.RowLevel is int level ? periods[level] : periods[^1]);
                     cell.NullValueText = "(none)";
                 }
-                cell.Font = new Font("Segoe UI", 8, isTotal || cell.RowIndex == 0 ? FontStyle.Bold : FontStyle.Regular);
+                cell.Font = new DXFont("Segoe UI", 8, isTotal || cell.RowIndex == 0 ? DXFontStyle.Bold : DXFontStyle.Regular);
                 cell.Padding = new PaddingInfo(3, 3, 2, 2);
                 cell.TextAlignment = cell.ColumnIndex < rows ? TextAlignment.MiddleLeft : TextAlignment.MiddleRight;
                 // Set for every cell: the web designer gives what is not set its own borders and colours.
