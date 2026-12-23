@@ -2,11 +2,11 @@
 
 ## State
 
-RPT-032 (Google) is on the branch `review-hardening-and-google`, **not on `master`**: Martin decides on the merge. Numbers: `DOCS/RPT-020-benchmark.md`. Review: `DOCS/reviews/2026-12-23-rpt-032/`.
+RPT-032 (Google, as an extra choice next to Claude and Mistral) is on `master`. Numbers: `DOCS/RPT-020-benchmark.md`. Review: `DOCS/reviews/2026-12-23-rpt-032/`.
 
 - **gemini-helium** is the only Google model in the dropdown. It scored as high as claude-opus-5-5.
 - **"Fix Issues with AI" does not work on Gemini.** It runs on Claude or OpenAI if there is a key, otherwise it is off.
-- The branch also holds older work without a card. What users notice: leaving the web page during a run cancels it and drops the result, and the AI buttons are disabled during a run. A CI workflow is there too; it does nothing until the secret `DEVEXPRESS_NUGET_FEED` is set.
+- Merged with it: older work without a card. What users notice: leaving the web page during a run cancels it and drops the result (Martin agreed on 2026-12-23), and the AI buttons are disabled during a run. A CI workflow is there too; it does nothing until the secret `DEVEXPRESS_NUGET_FEED` is set.
 
 RPT-030 (is Mistral good enough?) is measured and on `master`. All three models reached the score of claude-opus-5-5; mistral-5-flash is the best choice. Numbers: `README.md` and `DOCS/RPT-020-benchmark.md`.
 
@@ -23,7 +23,7 @@ RPT-025, RPT-026, RPT-027 (charts), RPT-028 (cross tabs) and RPT-029 (several li
 
 ## Next
 
-RPT-032 waits for Martin: why Google, is the score enough, and merge or not.
+No card is in progress. RPT-032 is in Review until Martin confirms it; then it gets its entry in `DOCS/DONE.md`.
 
 Nothing was changed in WLNCentral; that goes through its own board.
 
